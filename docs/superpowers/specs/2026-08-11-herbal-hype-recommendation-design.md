@@ -1,12 +1,22 @@
 # Herbal Hype Recommendation System — Design
 
+> **Revision note:** this spec was revised after the initial approval. The
+> original design required a seller to supply a list of specific products
+> to track. The actual requirement is the reverse: the system should
+> discover which herbal products are trending on its own, from raw social
+> data, with no product list supplied up front. This revision replaces the
+> per-product keyword search with a category-hashtag net + AI-based
+> extraction. Nothing has been implemented yet, so this revises the spec
+> in place rather than layering a v2 document on top.
+
 ## Project Description
 
 A recommendation system for herbal/jamu resellers. Instead of recommending
-a remedy to a patient, it recommends *what to sell*: it tracks TikTok and
-Instagram activity around herbal products (mentions, engagement, growth
-over time) and surfaces which products are currently trending, so a
-seller can decide what's worth stocking right now.
+a remedy to a patient, it recommends *what to sell*: it watches TikTok and
+Instagram activity in the herbal/jamu space, **discovers specific product
+names on its own** (no seller-supplied product list), and surfaces which
+of those products are currently trending, so a seller can decide what's
+worth stocking right now.
 
 - **Audience:** other herbal/jamu sellers and resellers (not the end
   consumer), accessed as a shared dashboard — no per-seller accounts in v1.
@@ -16,19 +26,24 @@ seller can decide what's worth stocking right now.
   or the platforms' official APIs — official APIs don't expose arbitrary
   public trend data, and a custom scraper is fragile and costly to
   maintain against anti-bot measures.
+- **Discovery, not lookup:** the system doesn't search for products it's
+  told about — it casts a net over broad herbal/jamu category hashtags,
+  reads what's actually being posted, and figures out the specific product
+  names itself.
 
 ### Non-goals (v1)
 
 - No login/per-seller accounts — single shared dashboard.
 - No ML-based ranking — no labeled outcome data (e.g. actual sales tied
   to a trend score) exists yet to train or validate against.
-- No auto-discovery of new hashtags/keywords — the tracked product list
-  is curated manually.
+- No manual moderation/approval queue for newly discovered products —
+  a name that only appears once and never recurs simply never earns a
+  score, which is enough of a noise filter for v1 (see Scoring).
 - No product categories beyond herbal/jamu.
 
 ## Approach
 
-Three approaches were considered:
+Three approaches were considered for the overall pipeline shape:
 
 - **On-demand pull (rejected):** fetch and score data live on every
   dashboard load. Simpler (no cron, no database), but "hype" means
@@ -44,60 +59,108 @@ Three approaches were considered:
   formula scores products from that history. This is the minimum needed
   to actually detect a trend rather than a snapshot.
 
+A second decision, specific to this revision, was **how products get
+into the system at all**:
+
+- **Curated keyword list per product (original design, rejected):**
+  search Apify per specific product keyword (e.g. "kunyit asam"). Simple
+  and cheap, but requires the seller/client to already know every product
+  worth tracking — it can only ever confirm a trend on something already
+  named, never discover something new.
+- **Category hashtag net + AI extraction (chosen):** pull posts from a
+  small, fixed set of broad herbal/jamu category hashtags (not specific
+  products), then have an LLM read the captions and extract whichever
+  specific product names are actually mentioned, normalized to a
+  canonical form. Products that are new today get created automatically.
+  This is the only approach that satisfies "no product list supplied
+  up front" — it needs a broader net (more posts pulled per day) and an
+  LLM call, but both stay cheap at this scale (see Components).
+
 ## Workflow Mechanism
 
 ```
 Vercel Cron (daily)
-        │  triggers
+        │
         ▼
-Ingestion function ───keyword query──▶ Apify (third-party)
-        │              ◀──raw mentions──   TikTok + Instagram
-        │                 + engagement      hashtag scrapers
-        │  appends
+Ingestion — pulls recent posts from a small FIXED set of broad
+        category hashtags (#jamu, #herbal, #obatherbal,
+        #jamutradisional, #ramuanherbal), both platforms, via Apify
+        │
         ▼
-trend_snapshots (Postgres, append-only)
-        │  reads last 3 days vs. prior 3 days
+Dedup — the same post can surface under 2+ category hashtags; drop
+        repeats by platform post ID before spending an LLM call on it
+        │
         ▼
-Scoring function ── computes hype_score
-        │  writes (overwrites)
+Extraction — batches captions to Claude (Sonnet 4.6), asking it to
+        extract ONLY specific named herbal products, normalized to a
+        canonical form (e.g. "jamu kunyit asem" → "kunyit asam"), and
+        to skip generic wellness words ("sehat", "herbal" itself, etc.)
+        │
         ▼
-product_scores (Postgres, latest value only)
-        │  reads ranked list
+Resolve/create product — for each normalized name seen today: look it
+        up in `products`; if never seen before, insert it (stamped
+        with first_seen_at)
+        │
         ▼
-Next.js dashboard (seller-facing)
+trend_snapshots — append mentions/engagement for (product, platform,
+        date), same shape as before — just sourced from extraction
+        output instead of a per-product keyword search result
+        │
+        ▼
+Scoring — UNCHANGED: growth-vs-history hype_score, still needs ≥2
+        snapshots. This also keeps one-off junk extractions harmless —
+        a name that only ever appears once never earns a score, so it
+        never surfaces as a recommendation. No moderation queue needed.
+        │
+        ▼
+Dashboard — mostly unchanged; adds a "🆕 baru terdeteksi" badge using
+        first_seen_at, since a fresh detection is itself a signal
 ```
 
-An interactive version of this diagram, with the collection and scoring
-paths visually distinguished, is here:
-https://claude.ai/code/artifact/484d9155-0fb3-40bc-b574-85bf46a7c8fc
+An interactive version of the original (pre-revision) workflow diagram
+is here: https://claude.ai/code/artifact/484d9155-0fb3-40bc-b574-85bf46a7c8fc
+— the collection vs. scoring split it shows still holds; the collection
+half is now "category hashtags → dedup → extraction" instead of
+"per-product keyword search."
 
 **Steps:**
 
-1. **Trigger** — Vercel Cron fires daily. Hype trends don't need
-   hourly granularity, and a daily cadence keeps Apify usage (and cost)
-   down.
-2. **Ingestion** — a serverless function loops over the curated list of
-   tracked herbal products/keywords (e.g. "kunyit asam", "madu hutan",
-   "jamu kapsul") and calls the Apify actor for each, pulling recent
-   mention and engagement counts from TikTok and Instagram.
-3. **Raw storage** — every pull is appended to `trend_snapshots`, never
-   overwritten. This history is what makes "rising" detectable.
-4. **Scoring** — for each product, compares the latest snapshot window to
-   the prior window and computes a single `hype_score`, then
-   writes/overwrites `product_scores`.
-5. **Dashboard** — reads only the pre-computed scores and history (no
-   live API calls on page load), showing a ranked list and a trend
-   sparkline per product.
+1. **Trigger** — Vercel Cron fires daily.
+2. **Ingestion** — a serverless function pulls recent posts for each of
+   a small, fixed list of category hashtags (not product names), across
+   both platforms, via the Apify actors.
+3. **Dedup** — posts are deduplicated by platform post ID before
+   extraction, since the same post can appear under multiple category
+   hashtags.
+4. **Extraction** — captions are batched to Claude Sonnet 4.6 with a
+   structured-output request: extract specific herbal product names
+   mentioned, normalized to a canonical form.
+5. **Resolve/create product** — each normalized name is looked up in
+   `products`; new names are inserted automatically, no approval step.
+6. **Raw storage** — engagement for each (product, platform, date) is
+   appended to `trend_snapshots`, never overwritten.
+7. **Scoring** — for each product, compares the latest snapshot window to
+   the prior window and computes a single `hype_score`.
+8. **Dashboard** — reads only the pre-computed scores and history (no
+   live API or LLM calls on page load), showing a ranked list, a trend
+   sparkline, and a "new" badge for recently first-seen products.
 
 ## Components
 
 - **Next.js app** (App Router) — dashboard pages + API routes, deployed
   on Vercel.
 - **Vercel Cron** — triggers `/api/cron/ingest` on a daily schedule.
-- **Ingestion module** — calls the Apify actor per tracked keyword,
-  normalizes results into snapshot rows.
+- **Ingestion module** — calls the Apify actor per category hashtag,
+  normalizes results, dedupes by post ID.
+- **Extraction module** — calls Claude Sonnet 4.6 via the Anthropic API
+  (structured output) to extract and normalize product names from a
+  batch of captions. Effort set to `low` — this is a repetitive
+  extraction task, not one that needs deep reasoning. Estimated cost at
+  this volume: ~$5/month, billed separately from any Claude.ai
+  subscription (the Messages API is billed per-token via its own API
+  key, regardless of a Pro/Max plan).
 - **Scoring module** — a pure function, run immediately after ingestion
-  writes new snapshots.
+  writes new snapshots. Unchanged from the original design.
 - **Neon Postgres** (via Vercel Marketplace), accessed with Drizzle ORM.
 
 ## Data Model
@@ -106,9 +169,12 @@ https://claude.ai/code/artifact/484d9155-0fb3-40bc-b574-85bf46a7c8fc
 | column | notes |
 |---|---|
 | id | |
-| name | |
+| name | canonical name, as normalized by the extraction step |
 | category | fixed to `herbal` in v1 |
-| keywords | text[], the hashtags/search terms tracked for this product |
+| first_seen_at | timestamp of first detection — powers the "🆕 new" badge |
+
+(The `keywords` column from the original design is dropped — products
+are no longer manually seeded with search terms; they're discovered.)
 
 **`trend_snapshots`** — append-only, one row per (product, platform, date) pull
 | column | notes |
@@ -133,8 +199,8 @@ https://claude.ai/code/artifact/484d9155-0fb3-40bc-b574-85bf46a7c8fc
 
 ## Scoring
 
-For each product, comparing the last N days (proposed N=3) to the N days
-before that:
+Unchanged from the original design. For each product, comparing the last
+N days (proposed N=3) to the N days before that:
 
 ```
 growth_rate = (engagement_now - engagement_prev) / max(engagement_prev, floor)
@@ -144,47 +210,59 @@ rank        = sort by hype_score desc
 
 - `growth_rate` rewards products that are *rising*, not just currently
   popular.
-- `log(1 + engagement_now)` dampens noise from tiny sample sizes — a
-  product with 2 mentions shouldn't spike to a huge score from a small
-  absolute jump.
+- `log(1 + engagement_now)` dampens noise from tiny sample sizes.
 - `floor` is a minimum denominator so a product going from 0 to any
   engagement doesn't produce a divide-by-zero or an artificially infinite
   growth rate.
 
-This is a v1 heuristic. The window size and weighting are expected to
-need tuning once real data is flowing — that's normal, not a gap to close
-before shipping.
-
 A product with fewer than 2 snapshots has no `hype_score` yet; the
 dashboard shows "not enough data yet" for it instead of a misleading
-number.
+number. In this revision, this rule does double duty: it's also what
+keeps a one-off bad extraction harmless — a name the LLM only ever
+extracts once never earns a score and never surfaces as a
+recommendation.
 
 ## Error Handling
 
-- **One keyword's API call fails or is rate-limited** — logged and
-  skipped; the rest of that cron run continues. One bad keyword doesn't
-  fail the whole pull.
+- **One category hashtag's API call fails or is rate-limited** — logged
+  and skipped; the rest of that cron run continues.
+- **The extraction call fails** — logged and skipped for that batch;
+  today's posts from that batch simply don't contribute a snapshot, and
+  tomorrow's run picks back up. No partial/garbled product names get
+  written.
 - **The whole cron run fails** — self-heals on the next scheduled run;
   failures surface in Vercel's cron logs.
 - **A product has fewer than 2 snapshots** — dashboard shows "not enough
   data yet" rather than computing a score from insufficient history.
+- **The LLM extracts a junk or non-product name** — no separate
+  moderation step; if the name doesn't recur, it never earns a score and
+  never surfaces. The extraction prompt also explicitly instructs the
+  model to extract only specific named herbal products, not generic
+  wellness terms.
 
 ## Testing
 
 - The scoring function is the one piece of non-trivial logic here, so it
   gets a unit test with fixture snapshots (rising growth, falling growth,
   near-zero baseline).
-- Ingestion gets a manual check against Apify with a small keyword list
-  before wiring the full daily cron.
+- The extraction module gets a unit test with fixture captions
+  (mocked API response), checking normalization and that generic terms
+  are excluded.
+- Ingestion gets a manual check against Apify with the category hashtag
+  list before wiring the full daily cron.
 - No end-to-end test suite for v1 — not enough surface area yet to
   justify one.
 
 ## Open Questions / Future Work
 
 - Per-seller accounts, if a paid/premium tier is introduced later.
-- Auto-discovery of new trending hashtags/keywords, beyond the manually
-  curated product list.
 - ML-based ranking, once real sales/conversion data exists to train and
   validate against.
 - Tuning the scoring window and weights based on how well `hype_score`
   actually tracks real-world demand.
+- Tuning the category hashtag list itself — if it's too narrow, real
+  trends get missed; too broad, ingestion/extraction cost rises.
+- Name-normalization edge cases the LLM gets wrong (e.g. two genuinely
+  different products merged under one canonical name, or one product
+  split into two) — expected to need periodic review once real data
+  accumulates.
