@@ -76,10 +76,38 @@ into the system at all**:
   up front" — it needs a broader net (more posts pulled per day) and an
   LLM call, but both stay cheap at this scale (see Components).
 
+### Trigger cadence (v1: manual, not automatic cron)
+
+The ingestion route itself (`/api/cron/ingest`) doesn't know or care how
+it gets triggered — it just runs one ingestion pass when called. That
+makes the trigger a separate, cheap-to-change decision from the pipeline
+architecture:
+
+- **v1 (chosen): manual, two runs spaced a few days apart.** Trigger the
+  route by hand (`curl` with the cron secret) roughly once, then again
+  3–7 days later. Two runs are enough for the scoring window (N=3 days)
+  to produce a real growth comparison — the algorithm only needs *a*
+  snapshot before its 3-day cutoff and *a* snapshot at/after it, not a
+  snapshot every single day. Apify usage at this cadence (a handful of
+  runs total, not 30/month) is small enough to likely stay inside Apify's
+  free monthly credit — see README for the cost comparison.
+- **Automatic daily cron (documented upgrade path, not v1):** add Vercel
+  Cron pointing at the same route on a daily schedule. This turns the
+  static "run twice, get one report" tool into a continuously
+  updating dashboard, at the ongoing Apify cost documented in README.
+  Because the route doesn't change, upgrading later is just adding the
+  cron config — not a rework of the pipeline.
+- **One-time run only (documented, not chosen):** rejected as the
+  default — a single run can never produce a `hype_score` at all (the
+  formula needs a before/after comparison), so every product would
+  permanently show "not enough data." Still cheaper than two runs, but
+  it stops being a *hype* tool and becomes a static "what's being talked
+  about right now" list.
+
 ## Workflow Mechanism
 
 ```
-Vercel Cron (daily)
+Cron/manual trigger
         │
         ▼
 Ingestion — pulls recent posts from a small FIXED set of broad
@@ -91,7 +119,7 @@ Dedup — the same post can surface under 2+ category hashtags; drop
         repeats by platform post ID before spending an LLM call on it
         │
         ▼
-Extraction — batches captions to Claude (Sonnet 4.6), asking it to
+Extraction — batches captions to Claude (Haiku 4.5), asking it to
         extract ONLY specific named herbal products, normalized to a
         canonical form (e.g. "jamu kunyit asem" → "kunyit asam"), and
         to skip generic wellness words ("sehat", "herbal" itself, etc.)
@@ -125,14 +153,16 @@ half is now "category hashtags → dedup → extraction" instead of
 
 **Steps:**
 
-1. **Trigger** — Vercel Cron fires daily.
+1. **Trigger** — v1 runs on manual trigger (two runs, spaced a few days
+   apart — see Trigger cadence above); Vercel Cron on a daily schedule is
+   a documented upgrade, not required for v1.
 2. **Ingestion** — a serverless function pulls recent posts for each of
    a small, fixed list of category hashtags (not product names), across
    both platforms, via the Apify actors.
 3. **Dedup** — posts are deduplicated by platform post ID before
    extraction, since the same post can appear under multiple category
    hashtags.
-4. **Extraction** — captions are batched to Claude Sonnet 4.6 with a
+4. **Extraction** — captions are batched to Claude Haiku 4.5 with a
    structured-output request: extract specific herbal product names
    mentioned, normalized to a canonical form.
 5. **Resolve/create product** — each normalized name is looked up in
@@ -149,16 +179,27 @@ half is now "category hashtags → dedup → extraction" instead of
 
 - **Next.js app** (App Router) — dashboard pages + API routes, deployed
   on Vercel.
-- **Vercel Cron** — triggers `/api/cron/ingest` on a daily schedule.
+- **Trigger** — `/api/cron/ingest`, called manually (v1) or by Vercel
+  Cron on a daily schedule (upgrade path — see Trigger cadence above).
 - **Ingestion module** — calls the Apify actor per category hashtag,
   normalizes results, dedupes by post ID.
-- **Extraction module** — calls Claude Sonnet 4.6 via the Anthropic API
+- **Extraction module** — calls Claude Haiku 4.5 via the Anthropic API
   (structured output) to extract and normalize product names from a
-  batch of captions. Effort set to `low` — this is a repetitive
-  extraction task, not one that needs deep reasoning. Estimated cost at
-  this volume: ~$5/month, billed separately from any Claude.ai
+  batch of captions. Haiku was chosen over a larger model to minimize
+  cost — this is a repetitive extraction task (normalize product names,
+  skip generic terms), not one that needs deep reasoning. Estimated cost
+  at this volume: ~$1.5/month, billed separately from any Claude.ai
   subscription (the Messages API is billed per-token via its own API
   key, regardless of a Pro/Max plan).
+
+  A pure-code alternative (matching secondary hashtags that co-occur
+  with the category hashtags, no LLM call) was considered and rejected:
+  it can't normalize spelling/naming variants of the same product
+  (`#jahemerah` vs `#wedangjahe` would become two separate products), it
+  misses products mentioned only in caption text rather than as a
+  hashtag, and it's more prone to miscounting generic promotional
+  hashtags as products. The LLM call costs about $1.5/month more than
+  the free alternative — small relative to what it fixes.
 - **Scoring module** — a pure function, run immediately after ingestion
   writes new snapshots. Unchanged from the original design.
 - **Neon Postgres** (via Vercel Marketplace), accessed with Drizzle ORM.
@@ -248,8 +289,9 @@ recommendation.
 - The extraction module gets a unit test with fixture captions
   (mocked API response), checking normalization and that generic terms
   are excluded.
-- Ingestion gets a manual check against Apify with the category hashtag
-  list before wiring the full daily cron.
+- Ingestion is verified with a manual check against Apify — for v1 this
+  manual trigger *is* the operating mode (two runs, spaced apart), not
+  just a pre-cron sanity check.
 - No end-to-end test suite for v1 — not enough surface area yet to
   justify one.
 
