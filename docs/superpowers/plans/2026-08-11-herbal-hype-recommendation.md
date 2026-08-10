@@ -4,7 +4,7 @@
 
 **Goal:** Build a v1 dashboard that automatically discovers which herbal/jamu products are trending on TikTok/Instagram — no seller-supplied product list — and ranks them by a heuristic hype score.
 
-**Architecture:** A Vercel Cron job runs a Next.js API route daily. It pulls posts from a fixed set of broad herbal/jamu category hashtags via Apify (not per-product keywords), dedupes them, sends the captions to Claude Haiku 4.5 to extract and normalize specific product names, creates new products automatically on first detection, appends engagement to an append-only `trend_snapshots` table (Neon Postgres), and recomputes a heuristic `hype_score` per product. A server-rendered Next.js dashboard reads only the pre-computed scores — no live API or LLM calls on page load.
+**Architecture:** A Next.js API route, triggered manually for v1 (two runs spaced a few days apart — see Task 12; automatic Vercel Cron is an optional later upgrade, Task 10), pulls posts from a fixed set of broad herbal/jamu category hashtags via Apify (not per-product keywords), dedupes them, sends the captions to Claude Haiku 4.5 to extract and normalize specific product names, creates new products automatically on first detection, appends engagement to an append-only `trend_snapshots` table (Neon Postgres), and recomputes a heuristic `hype_score` per product. A server-rendered Next.js dashboard reads only the pre-computed scores — no live API or LLM calls on page load.
 
 **Tech Stack:** Next.js (App Router, TypeScript) on Vercel, Tailwind CSS, Neon Postgres via Drizzle ORM, Apify REST API (`run-sync-get-dataset-items`), Anthropic API (`@anthropic-ai/sdk`, Claude Haiku 4.5, structured outputs via Zod), Vitest, Vercel Cron via `vercel.ts`.
 
@@ -18,7 +18,9 @@
 - Category hashtags: `jamu`, `herbal`, `obatherbal`, `jamutradisional`, `ramuanherbal` — from spec Workflow Mechanism.
 - Data source: Apify third-party scraper actors, pay-per-use — from spec Project Description.
 - Extraction model: Claude Haiku 4.5 via the Anthropic API, chosen to minimize cost — from spec Components.
-- Cron cadence: daily — from spec Workflow Mechanism.
+- Trigger cadence: v1 runs `/api/cron/ingest` manually (two runs spaced
+  a few days apart) — daily Vercel Cron is a documented, easy upgrade
+  (Task 10) but not required for v1 — from spec Trigger cadence.
 - Scoring window: last 3 days vs. prior 3 days (N=3) — from spec Scoring.
 - `trend_snapshots` is append-only; `product_scores` holds latest value only, overwritten each run — from spec Data Model.
 - A product needs ≥2 snapshots before it gets a score; otherwise the dashboard shows "not enough data yet" — from spec Scoring / Error Handling.
@@ -981,7 +983,12 @@ git commit -m "feat: add cron ingestion route with auto-discovery pipeline"
 
 ---
 
-### Task 10: Vercel Cron Configuration
+### Task 10: Vercel Cron Configuration (optional — skip for v1 launch)
+
+**Not required to finish v1.** v1 runs on manual triggers (Task 12).
+Come back to this task only when moving from "run it by hand every few
+days" to "runs automatically every day" — see spec Trigger cadence.
+Tasks 11 and 12 do not depend on this task.
 
 **Files:**
 - Create: `vercel.ts`
@@ -1008,17 +1015,7 @@ export const config: VercelConfig = {
 };
 ```
 
-- [ ] **Step 3: Set secrets on the Vercel project**
-
-```bash
-vercel env add CRON_SECRET production
-vercel env add APIFY_TOKEN production
-vercel env add ANTHROPIC_API_KEY production
-```
-
-(Vercel automatically sends `Authorization: Bearer <CRON_SECRET>` on cron-triggered requests once `CRON_SECRET` is set, matching the check in Task 9. `ANTHROPIC_API_KEY` is a separate Anthropic API key from console.anthropic.com — not tied to any Claude.ai Pro/Max subscription.)
-
-- [ ] **Step 4: Commit**
+- [ ] **Step 3: Commit**
 
 ```bash
 git add vercel.ts package.json package-lock.json
@@ -1157,19 +1154,36 @@ git commit -m "feat: add seller-facing hype dashboard with new-product badge"
 
 ---
 
-### Task 12: Manual End-to-End Verification
+### Task 12: Manual End-to-End Verification (this is how v1 actually runs)
+
+For v1, this isn't just a pre-launch sanity check — running Steps 3 and
+6 by hand, a few days apart, *is* the product's operating procedure
+until Task 10 (daily cron) is turned on.
 
 **Files:** none (verification only).
 
 **Interfaces:** none — terminal task.
 
-- [ ] **Step 1: Deploy a preview**
+- [ ] **Step 1: Set secrets on the Vercel project**
+
+```bash
+vercel env add CRON_SECRET production
+vercel env add APIFY_TOKEN production
+vercel env add ANTHROPIC_API_KEY production
+```
+
+`ANTHROPIC_API_KEY` is a separate Anthropic API key from
+console.anthropic.com — not tied to any Claude.ai Pro/Max subscription.
+Needed regardless of whether Task 10 (cron) is ever added, since the
+route pulls from these on every manual trigger too.
+
+- [ ] **Step 2: Deploy a preview**
 
 ```bash
 vercel deploy
 ```
 
-- [ ] **Step 2: Manually trigger ingestion**
+- [ ] **Step 3: Manually trigger ingestion (run 1)**
 
 ```bash
 curl -H "Authorization: Bearer $CRON_SECRET" https://<preview-url>/api/cron/ingest
@@ -1177,7 +1191,7 @@ curl -H "Authorization: Bearer $CRON_SECRET" https://<preview-url>/api/cron/inge
 
 Expected: `{"ok":true}`.
 
-- [ ] **Step 3: Verify products were discovered and snapshots written**
+- [ ] **Step 4: Verify products were discovered and snapshots written**
 
 ```bash
 npx drizzle-kit studio
@@ -1185,17 +1199,19 @@ npx drizzle-kit studio
 
 Expected: `products` has rows with names not seeded anywhere in the code — proof the discovery step actually worked — and `trend_snapshots` has matching rows.
 
-- [ ] **Step 4: Verify the dashboard renders**
+- [ ] **Step 5: Verify the dashboard renders**
 
 Open `https://<preview-url>/` in a browser.
 Expected: discovered products show "belum cukup data" and a "🆕 baru terdeteksi" badge (correct — only one snapshot exists per product so far, and the spec requires ≥2 before a score is computed).
 
-- [ ] **Step 5: Trigger ingestion a second time and re-check**
+- [ ] **Step 6: Wait a few days, then trigger ingestion again (run 2)**
 
-Re-run Step 2, then reload the dashboard.
+Wait roughly 3–7 days (the scoring window is N=3 days — running run 2
+too soon after run 1 means both snapshots land in the same window and
+no score is produced), then re-run Step 3, then reload the dashboard.
 Expected: products with ≥2 snapshots now show a numeric score and a sparkline, ranked highest-score-first; the "new" badge disappears after 2 days per `NEW_BADGE_WINDOW_MS`.
 
-- [ ] **Step 6: Promote to production (only if the user asks for it)**
+- [ ] **Step 7: Promote to production (only if the user asks for it)**
 
 ```bash
 vercel deploy --prod
@@ -1205,6 +1221,6 @@ vercel deploy --prod
 
 ## Self-Review Notes
 
-- **Spec coverage:** scaffold (1) → schema (2) → hashtag net (3) → scoring (4) → Apify client + dedup (5) → extraction (6) → product resolution (7) → recompute (8) → cron route (9) → cron schedule (10) → dashboard (11) → manual verification (12) covers every section of the revised spec: discovery via category hashtags (not a seller-supplied list), dedup, Claude-based extraction and normalization, auto-promotion of new products (no approval queue), scoring, error handling (per-hashtag and per-extraction-call skip-and-continue, "not enough data yet"), and testing (Vitest on every pure/mockable module, manual check for DB-touching glue — matching the spec's own testing scope).
+- **Spec coverage:** scaffold (1) → schema (2) → hashtag net (3) → scoring (4) → Apify client + dedup (5) → extraction (6) → product resolution (7) → recompute (8) → cron route (9) → cron schedule (10, optional/deferred) → dashboard (11) → manual verification (12, the actual v1 operating procedure) covers every section of the revised spec: discovery via category hashtags (not a seller-supplied list), dedup, Claude-based extraction and normalization, auto-promotion of new products (no approval queue), scoring, error handling (per-hashtag and per-extraction-call skip-and-continue, "not enough data yet"), manual two-run trigger cadence with daily cron as a documented upgrade, and testing (Vitest on every pure/mockable module, manual check for DB-touching glue — matching the spec's own testing scope).
 - **Type consistency checked:** `RawPost` (Task 5) is produced by `fetchPostsForHashtag` and consumed by `dedupePosts` and the route (Task 9) with the same shape throughout. `extractProductMentions`'s return type (`string[][]`, parallel to its input) is consumed correctly in Task 9 via `mentionsByProduct[i]` indexed against `uniquePosts`. `resolveProductId`'s signature (Task 7) matches its call site in Task 9. `SnapshotInput` (Task 4) matches the shape of rows selected from `trendSnapshots` (Task 2) and is used consistently in Task 8.
 - **No placeholders:** every step has runnable code or an exact command; no "TBD" or "add error handling" left unresolved. The Haiku 4.5 `effort`-unsupported gotcha is called out inline in Task 6 rather than silently guessed.
