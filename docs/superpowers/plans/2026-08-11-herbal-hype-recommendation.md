@@ -2,19 +2,22 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build a v1 dashboard that tells herbal/jamu resellers which products are currently trending on TikTok/Instagram, based on a daily batch pipeline and a heuristic hype score.
+**Goal:** Build a v1 dashboard that automatically discovers which herbal/jamu products are trending on TikTok/Instagram — no seller-supplied product list — and ranks them by a heuristic hype score.
 
-**Architecture:** A Vercel Cron job runs a Next.js API route daily. It pulls engagement data per tracked keyword from Apify's TikTok/Instagram scraper actors, appends it to an append-only `trend_snapshots` table (Neon Postgres), then recomputes a heuristic `hype_score` per product and overwrites `product_scores`. A server-rendered Next.js dashboard reads only the pre-computed scores — no live API calls on page load.
+**Architecture:** A Vercel Cron job runs a Next.js API route daily. It pulls posts from a fixed set of broad herbal/jamu category hashtags via Apify (not per-product keywords), dedupes them, sends the captions to Claude Haiku 4.5 to extract and normalize specific product names, creates new products automatically on first detection, appends engagement to an append-only `trend_snapshots` table (Neon Postgres), and recomputes a heuristic `hype_score` per product. A server-rendered Next.js dashboard reads only the pre-computed scores — no live API or LLM calls on page load.
 
-**Tech Stack:** Next.js (App Router, TypeScript) on Vercel, Tailwind CSS, Neon Postgres via Drizzle ORM, Apify REST API (`run-sync-get-dataset-items`), Vitest, Vercel Cron via `vercel.ts`.
+**Tech Stack:** Next.js (App Router, TypeScript) on Vercel, Tailwind CSS, Neon Postgres via Drizzle ORM, Apify REST API (`run-sync-get-dataset-items`), Anthropic API (`@anthropic-ai/sdk`, Claude Haiku 4.5, structured outputs via Zod), Vitest, Vercel Cron via `vercel.ts`.
 
 ## Global Constraints
 
 - Category scope: herbal/jamu products only (v1) — from spec Project Description.
 - No login/per-seller accounts — single shared dashboard (v1) — from spec Non-goals.
 - No ML-based ranking (v1) — heuristic score only — from spec Non-goals.
-- No auto-discovery of hashtags/keywords — curated product list only (v1) — from spec Non-goals.
-- Data source: Apify third-party scraper actors, pay-per-use — not a custom scraper, not official platform APIs — from spec Project Description.
+- No manual moderation/approval queue for newly discovered products — a name that never recurs never earns a score — from spec Non-goals / Error Handling.
+- Products are discovered from a fixed category-hashtag net, never from a seller-supplied keyword list — from spec Approach.
+- Category hashtags: `jamu`, `herbal`, `obatherbal`, `jamutradisional`, `ramuanherbal` — from spec Workflow Mechanism.
+- Data source: Apify third-party scraper actors, pay-per-use — from spec Project Description.
+- Extraction model: Claude Haiku 4.5 via the Anthropic API, chosen to minimize cost — from spec Components.
 - Cron cadence: daily — from spec Workflow Mechanism.
 - Scoring window: last 3 days vs. prior 3 days (N=3) — from spec Scoring.
 - `trend_snapshots` is append-only; `product_scores` holds latest value only, overwritten each run — from spec Data Model.
@@ -60,7 +63,7 @@ git commit -m "chore: scaffold Next.js app"
 
 **Interfaces:**
 - Consumes: nothing (first data-layer task).
-- Produces: `db` (Drizzle client, from `@/db/client`); tables `products`, `trendSnapshots`, `productScores` (from `@/db/schema`), used by every task that touches data (3, 6, 7, 9).
+- Produces: `db` (Drizzle client, from `@/db/client`); tables `products`, `trendSnapshots`, `productScores` (from `@/db/schema`), used by every task that touches data (5, 7, 8, 9, 11).
 
 - [ ] **Step 1: Install dependencies**
 
@@ -77,9 +80,9 @@ import { pgTable, serial, text, integer, real, timestamp } from "drizzle-orm/pg-
 
 export const products = pgTable("products", {
   id: serial("id").primaryKey(),
-  name: text("name").notNull(),
+  name: text("name").notNull().unique(),
   category: text("category").notNull().default("herbal"),
-  keywords: text("keywords").array().notNull(),
+  firstSeenAt: timestamp("first_seen_at", { mode: "date" }).notNull().defaultNow(),
 });
 
 export const trendSnapshots = pgTable("trend_snapshots", {
@@ -137,6 +140,7 @@ export default defineConfig({
 ```
 DATABASE_URL=
 APIFY_TOKEN=
+ANTHROPIC_API_KEY=
 CRON_SECRET=
 ```
 
@@ -177,64 +181,33 @@ git commit -m "feat: add database schema and client"
 
 ---
 
-### Task 3: Seed Tracked Products
+### Task 3: Category Hashtag List
 
 **Files:**
-- Create: `scripts/seed-products.ts`
+- Create: `src/lib/hashtags.ts`
 
 **Interfaces:**
-- Consumes: `db`, `products` (from Task 2).
-- Produces: rows in the `products` table that Tasks 7 and 9 read.
+- Consumes: nothing.
+- Produces: `CATEGORY_HASHTAGS: string[]` from `@/lib/hashtags`, used by Task 9.
 
-- [ ] **Step 1: Write the seed script**
+- [ ] **Step 1: Write the hashtag list**
 
-`scripts/seed-products.ts`:
+`src/lib/hashtags.ts`:
 ```ts
-import { db } from "../src/db/client";
-import { products } from "../src/db/schema";
-
-const SEED_PRODUCTS = [
-  { name: "Kunyit Asam", keywords: ["kunyitasam", "jamukunyitasam"] },
-  { name: "Madu Hutan", keywords: ["maduhutan", "maduasli"] },
-  { name: "Jahe Merah", keywords: ["jahemerah", "wedangjahe"] },
-  { name: "Temulawak", keywords: ["temulawak", "jamutemulawak"] },
-  { name: "Beras Kencur", keywords: ["beraskencur", "jamuberaskencur"] },
-  { name: "Sambiloto", keywords: ["sambiloto", "daunsambiloto"] },
-  { name: "Kapsul Herbal Kunyit", keywords: ["kapsulkunyit", "herbalkunyit"] },
-  { name: "Empon-Empon", keywords: ["emponempon", "jamuemponempon"] },
+export const CATEGORY_HASHTAGS = [
+  "jamu",
+  "herbal",
+  "obatherbal",
+  "jamutradisional",
+  "ramuanherbal",
 ];
-
-async function main() {
-  await db.insert(products).values(SEED_PRODUCTS);
-  console.log(`Seeded ${SEED_PRODUCTS.length} products.`);
-}
-
-main().then(() => process.exit(0));
 ```
 
-- [ ] **Step 2: Run it**
+- [ ] **Step 2: Commit**
 
 ```bash
-npx tsx scripts/seed-products.ts
-```
-
-(If `tsx` isn't available: `npm install -D tsx` first.)
-
-Expected: `Seeded 8 products.`
-
-- [ ] **Step 3: Verify**
-
-```bash
-npx drizzle-kit studio
-```
-
-Expected: 8 rows in `products`, each with a `keywords` array.
-
-- [ ] **Step 4: Commit**
-
-```bash
-git add scripts/seed-products.ts package.json package-lock.json
-git commit -m "feat: seed curated herbal product list"
+git add src/lib/hashtags.ts
+git commit -m "feat: add category hashtag net"
 ```
 
 ---
@@ -247,7 +220,7 @@ git commit -m "feat: seed curated herbal product list"
 
 **Interfaces:**
 - Consumes: nothing (pure module, no DB).
-- Produces: `computeHypeScore(nowWindow, prevWindow): number`, `scoreProductFromSnapshots(snapshots: SnapshotInput[], referenceDate: Date, windowDays?: number): number | null`, `rankProducts(scores: {productId: number; hypeScore: number}[]): {productId: number; hypeScore: number; rank: number}[]`, type `SnapshotInput` — all from `@/lib/scoring`, used by Task 6.
+- Produces: `computeHypeScore(nowWindow, prevWindow): number`, `scoreProductFromSnapshots(snapshots: SnapshotInput[], referenceDate: Date, windowDays?: number): number | null`, `rankProducts(scores: {productId: number; hypeScore: number}[]): {productId: number; hypeScore: number; rank: number}[]`, type `SnapshotInput` — all from `@/lib/scoring`, used by Task 8.
 
 - [ ] **Step 1: Install Vitest**
 
@@ -417,43 +390,48 @@ git commit -m "feat: add heuristic hype scoring module"
 
 ---
 
-### Task 5: Apify Ingestion Client (TDD)
+### Task 5: Apify Ingestion Client + Post Dedup (TDD)
 
 **Files:**
 - Create: `src/lib/apify.ts`
 - Test: `src/lib/apify.test.ts`
+- Create: `src/lib/posts.ts`
+- Test: `src/lib/posts.test.ts`
 
 **Interfaces:**
 - Consumes: nothing (calls `fetch` directly; mocked in tests).
-- Produces: `fetchEngagement(keyword: string, platform: Platform): Promise<RawEngagement>`, type `Platform = "tiktok" | "instagram"`, type `RawEngagement = { mentions: number; views: number; likes: number; comments: number }` — from `@/lib/apify`, used by Task 7.
+- Produces: `fetchPostsForHashtag(hashtag: string, platform: Platform): Promise<RawPost[]>`, type `Platform = "tiktok" | "instagram"`, type `RawPost = { postId: string; caption: string; views: number; likes: number; comments: number }` — from `@/lib/apify`; `dedupePosts(posts: RawPost[]): RawPost[]` — from `@/lib/posts`. Used by Task 9.
 
-- [ ] **Step 1: Write the failing tests**
+- [ ] **Step 1: Write the failing Apify client test**
 
 `src/lib/apify.test.ts`:
 ```ts
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { fetchEngagement } from "./apify";
+import { fetchPostsForHashtag } from "./apify";
 
-describe("fetchEngagement", () => {
+describe("fetchPostsForHashtag", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it("aggregates dataset items into totals", async () => {
+  it("maps raw Apify items to RawPost", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
         json: async () => [
-          { playCount: 100, diggCount: 10, commentCount: 2 },
-          { playCount: 50, diggCount: 5, commentCount: 1 },
+          { id: "123", text: "kunyit asem enak banget", playCount: 100, diggCount: 10, commentCount: 2 },
+          { shortCode: "abc", caption: "review madu hutan", likesCount: 5, commentsCount: 1 },
         ],
       })
     );
 
-    const result = await fetchEngagement("kunyitasam", "tiktok");
+    const result = await fetchPostsForHashtag("jamu", "tiktok");
 
-    expect(result).toEqual({ mentions: 2, views: 150, likes: 15, comments: 3 });
+    expect(result).toEqual([
+      { postId: "123", caption: "kunyit asem enak banget", views: 100, likes: 10, comments: 2 },
+      { postId: "abc", caption: "review madu hutan", views: 0, likes: 5, comments: 1 },
+    ]);
   });
 
   it("throws when the actor call fails", async () => {
@@ -466,7 +444,7 @@ describe("fetchEngagement", () => {
       })
     );
 
-    await expect(fetchEngagement("kunyitasam", "tiktok")).rejects.toThrow("Apify actor");
+    await expect(fetchPostsForHashtag("jamu", "tiktok")).rejects.toThrow("Apify actor");
   });
 });
 ```
@@ -482,8 +460,9 @@ Expected: FAIL — `apify.ts` does not exist yet.
 ```ts
 export type Platform = "tiktok" | "instagram";
 
-export type RawEngagement = {
-  mentions: number;
+export type RawPost = {
+  postId: string;
+  caption: string;
   views: number;
   likes: number;
   comments: number;
@@ -493,6 +472,10 @@ const TIKTOK_ACTOR = process.env.APIFY_TIKTOK_ACTOR_ID ?? "clockworks/tiktok-scr
 const INSTAGRAM_ACTOR = process.env.APIFY_INSTAGRAM_ACTOR_ID ?? "apify/instagram-hashtag-scraper";
 
 type ApifyItem = {
+  id?: string;
+  shortCode?: string;
+  text?: string;
+  caption?: string;
   playCount?: number;
   videoViewCount?: number;
   diggCount?: number;
@@ -515,21 +498,21 @@ async function runApifyActor(actorId: string, input: Record<string, unknown>): P
   return res.json();
 }
 
-export async function fetchEngagement(keyword: string, platform: Platform): Promise<RawEngagement> {
+export async function fetchPostsForHashtag(hashtag: string, platform: Platform): Promise<RawPost[]> {
   const items =
     platform === "tiktok"
-      ? await runApifyActor(TIKTOK_ACTOR, { hashtags: [keyword], resultsPerPage: 50 })
-      : await runApifyActor(INSTAGRAM_ACTOR, { hashtags: [keyword], resultsLimit: 50 });
+      ? await runApifyActor(TIKTOK_ACTOR, { hashtags: [hashtag], resultsPerPage: 30 })
+      : await runApifyActor(INSTAGRAM_ACTOR, { hashtags: [hashtag], resultsLimit: 30 });
 
-  return items.reduce(
-    (acc, item) => ({
-      mentions: acc.mentions + 1,
-      views: acc.views + (item.playCount ?? item.videoViewCount ?? 0),
-      likes: acc.likes + (item.diggCount ?? item.likesCount ?? 0),
-      comments: acc.comments + (item.commentCount ?? item.commentsCount ?? 0),
-    }),
-    { mentions: 0, views: 0, likes: 0, comments: 0 }
-  );
+  return items
+    .map((item) => ({
+      postId: String(item.id ?? item.shortCode ?? ""),
+      caption: item.text ?? item.caption ?? "",
+      views: item.playCount ?? item.videoViewCount ?? 0,
+      likes: item.diggCount ?? item.likesCount ?? 0,
+      comments: item.commentCount ?? item.commentsCount ?? 0,
+    }))
+    .filter((post) => post.postId !== "");
 }
 ```
 
@@ -538,23 +521,263 @@ export async function fetchEngagement(keyword: string, platform: Platform): Prom
 Run: `npm test`
 Expected: all `apify.test.ts` tests PASS.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 5: Write the failing dedup test**
+
+`src/lib/posts.test.ts`:
+```ts
+import { describe, it, expect } from "vitest";
+import { dedupePosts } from "./posts";
+import type { RawPost } from "./apify";
+
+describe("dedupePosts", () => {
+  it("keeps only the first occurrence of each postId", () => {
+    const posts: RawPost[] = [
+      { postId: "1", caption: "a", views: 10, likes: 1, comments: 0 },
+      { postId: "2", caption: "b", views: 20, likes: 2, comments: 0 },
+      { postId: "1", caption: "a (seen again under another hashtag)", views: 10, likes: 1, comments: 0 },
+    ];
+
+    const result = dedupePosts(posts);
+
+    expect(result).toEqual([
+      { postId: "1", caption: "a", views: 10, likes: 1, comments: 0 },
+      { postId: "2", caption: "b", views: 20, likes: 2, comments: 0 },
+    ]);
+  });
+});
+```
+
+- [ ] **Step 6: Run tests to verify they fail**
+
+Run: `npm test`
+Expected: FAIL — `posts.ts` does not exist yet.
+
+- [ ] **Step 7: Implement dedup**
+
+`src/lib/posts.ts`:
+```ts
+import type { RawPost } from "./apify";
+
+export function dedupePosts(posts: RawPost[]): RawPost[] {
+  const seen = new Set<string>();
+  const result: RawPost[] = [];
+  for (const post of posts) {
+    if (seen.has(post.postId)) continue;
+    seen.add(post.postId);
+    result.push(post);
+  }
+  return result;
+}
+```
+
+- [ ] **Step 8: Run tests to verify they pass**
+
+Run: `npm test`
+Expected: all `posts.test.ts` tests PASS.
+
+- [ ] **Step 9: Commit**
 
 ```bash
-git add src/lib/apify.ts src/lib/apify.test.ts
-git commit -m "feat: add Apify ingestion client"
+git add src/lib/apify.ts src/lib/apify.test.ts src/lib/posts.ts src/lib/posts.test.ts
+git commit -m "feat: add Apify ingestion client and post dedup"
 ```
 
 ---
 
-### Task 6: Recompute Module
+### Task 6: Extraction Module (TDD)
+
+**Files:**
+- Create: `src/lib/extraction.ts`
+- Test: `src/lib/extraction.test.ts`
+
+**Interfaces:**
+- Consumes: nothing directly (calls the Anthropic API; mocked in tests).
+- Produces: `extractProductMentions(captions: string[]): Promise<string[][]>` from `@/lib/extraction` — result is parallel to the input array (`result[i]` is the list of normalized product names mentioned in `captions[i]`). Used by Task 9.
+
+- [ ] **Step 1: Install dependencies**
+
+```bash
+npm install @anthropic-ai/sdk zod
+```
+
+- [ ] **Step 2: Write the failing tests**
+
+`src/lib/extraction.test.ts`:
+```ts
+import { describe, it, expect, vi, afterEach } from "vitest";
+
+const mockParse = vi.fn();
+vi.mock("@anthropic-ai/sdk", () => ({
+  default: vi.fn().mockImplementation(() => ({
+    messages: { parse: mockParse },
+  })),
+}));
+
+import { extractProductMentions } from "./extraction";
+
+describe("extractProductMentions", () => {
+  afterEach(() => {
+    mockParse.mockReset();
+  });
+
+  it("maps results back to input order by index, regardless of response order", async () => {
+    mockParse.mockResolvedValue({
+      parsed_output: {
+        results: [
+          { index: 1, products: ["kunyit asam", "beras kencur"] },
+          { index: 0, products: [] },
+        ],
+      },
+    });
+
+    const result = await extractProductMentions([
+      "sehat itu pilihan #herbal",
+      "kunyit asem vs beras kencur, favorit kalian yang mana?",
+    ]);
+
+    expect(result).toEqual([[], ["kunyit asam", "beras kencur"]]);
+  });
+
+  it("returns an empty array for a caption with no product mentioned", async () => {
+    mockParse.mockResolvedValue({
+      parsed_output: { results: [{ index: 0, products: [] }] },
+    });
+
+    const result = await extractProductMentions(["promo hari ini #herbal"]);
+
+    expect(result).toEqual([[]]);
+  });
+
+  it("returns [] immediately for empty input without calling the API", async () => {
+    const result = await extractProductMentions([]);
+
+    expect(result).toEqual([]);
+    expect(mockParse).not.toHaveBeenCalled();
+  });
+});
+```
+
+- [ ] **Step 3: Run tests to verify they fail**
+
+Run: `npm test`
+Expected: FAIL — `extraction.ts` does not exist yet.
+
+- [ ] **Step 4: Implement the extraction module**
+
+`src/lib/extraction.ts`:
+```ts
+import Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+
+const client = new Anthropic();
+
+const ExtractionSchema = z.object({
+  results: z.array(
+    z.object({
+      index: z.number().describe("0-based index matching the input caption list"),
+      products: z
+        .array(z.string())
+        .describe(
+          "Specific herbal/jamu product names mentioned in this caption, normalized to a canonical Indonesian form (e.g. 'kunyit asem' -> 'kunyit asam'). Empty array if no specific product is named."
+        ),
+    })
+  ),
+});
+
+const EXTRACTION_PROMPT = `You are extracting specific herbal/jamu product names from Indonesian TikTok/Instagram captions.
+
+Rules:
+- Only extract SPECIFIC named herbal products (e.g. "kunyit asam", "madu hutan", "temulawak", "jahe merah", "sarang semut", "beras kencur").
+- Do NOT extract generic wellness words ("sehat", "herbal", "jamu" on its own, "obat alami") or promotional words ("diskon", "promo").
+- Normalize spelling/naming variants to one canonical Indonesian name (e.g. "kunyit asem", "jamu kunyit asam" both become "kunyit asam").
+- A caption can mention zero, one, or multiple products.
+- Return exactly one result per input caption, in any order, using the given index to match it back.`;
+
+// Note: effort is intentionally omitted — output_config.effort is not
+// supported on Haiku 4.5 and returns a 400 if set.
+export async function extractProductMentions(captions: string[]): Promise<string[][]> {
+  if (captions.length === 0) return [];
+
+  const numbered = captions.map((c, i) => `${i}. ${c}`).join("\n");
+
+  const response = await client.messages.parse({
+    model: "claude-haiku-4-5",
+    max_tokens: 2048,
+    output_config: { format: zodOutputFormat(ExtractionSchema) },
+    messages: [{ role: "user", content: `${EXTRACTION_PROMPT}\n\nCaptions:\n${numbered}` }],
+  });
+
+  const byIndex = new Map(response.parsed_output!.results.map((r) => [r.index, r.products]));
+  return captions.map((_, i) => byIndex.get(i) ?? []);
+}
+```
+
+- [ ] **Step 5: Run tests to verify they pass**
+
+Run: `npm test`
+Expected: all `extraction.test.ts` tests PASS.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add src/lib/extraction.ts src/lib/extraction.test.ts package.json package-lock.json
+git commit -m "feat: add Claude-based product name extraction"
+```
+
+---
+
+### Task 7: Product Resolution Module
+
+**Files:**
+- Create: `src/lib/products.ts`
+
+**Interfaces:**
+- Consumes: `db`, `products` (Task 2).
+- Produces: `resolveProductId(name: string): Promise<number>` from `@/lib/products`, used by Task 9.
+
+- [ ] **Step 1: Implement product resolution**
+
+`src/lib/products.ts`:
+```ts
+import { eq } from "drizzle-orm";
+import { db } from "@/db/client";
+import { products } from "@/db/schema";
+
+export async function resolveProductId(name: string): Promise<number> {
+  const existing = await db.select().from(products).where(eq(products.name, name)).limit(1);
+  if (existing.length > 0) return existing[0].id;
+
+  const inserted = await db
+    .insert(products)
+    .values({ name, category: "herbal", firstSeenAt: new Date() })
+    .returning({ id: products.id });
+  return inserted[0].id;
+}
+```
+
+- [ ] **Step 2: Verify it type-checks**
+
+Run: `npx tsc --noEmit`
+Expected: no errors.
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add src/lib/products.ts
+git commit -m "feat: add product resolve-or-create"
+```
+
+---
+
+### Task 8: Recompute Module
 
 **Files:**
 - Create: `src/lib/recompute.ts`
 
 **Interfaces:**
 - Consumes: `db`, `products`, `trendSnapshots`, `productScores` (Task 2); `scoreProductFromSnapshots`, `rankProducts` (Task 4).
-- Produces: `recomputeScores(): Promise<void>` from `@/lib/recompute`, used by Task 7.
+- Produces: `recomputeScores(): Promise<void>` from `@/lib/recompute`, used by Task 9.
 
 - [ ] **Step 1: Implement recompute**
 
@@ -597,7 +820,7 @@ export async function recomputeScores(): Promise<void> {
 }
 ```
 
-This is a thin DB-orchestration wrapper around the already-tested pure logic in Task 4; per the spec's testing section, it's covered by the manual end-to-end check in Task 10 rather than an automated test.
+This is a thin DB-orchestration wrapper around the already-tested pure logic in Task 4; per the spec's testing section, it's covered by the manual end-to-end check in Task 12 rather than an automated test.
 
 - [ ] **Step 2: Verify it type-checks**
 
@@ -613,15 +836,15 @@ git commit -m "feat: add score recomputation orchestration"
 
 ---
 
-### Task 7: Cron Ingestion Route (TDD for the auth guard)
+### Task 9: Cron Ingestion Route (TDD for the auth guard)
 
 **Files:**
 - Create: `src/app/api/cron/ingest/route.ts`
 - Test: `src/app/api/cron/ingest/route.test.ts`
 
 **Interfaces:**
-- Consumes: `db`, `products`, `trendSnapshots` (Task 2); `fetchEngagement` (Task 5); `recomputeScores` (Task 6).
-- Produces: `GET` route handler at `/api/cron/ingest`, used by Task 8's cron config.
+- Consumes: `db`, `trendSnapshots` (Task 2); `CATEGORY_HASHTAGS` (Task 3); `fetchPostsForHashtag`, `Platform`, `RawPost` (Task 5); `dedupePosts` (Task 5); `extractProductMentions` (Task 6); `resolveProductId` (Task 7); `recomputeScores` (Task 8).
+- Produces: `GET` route handler at `/api/cron/ingest`, used by Task 10's cron config.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -629,8 +852,12 @@ git commit -m "feat: add score recomputation orchestration"
 ```ts
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-vi.mock("@/db/client", () => ({ db: { select: vi.fn(() => ({ from: vi.fn(() => []) })) } }));
-vi.mock("@/lib/apify", () => ({ fetchEngagement: vi.fn() }));
+vi.mock("@/lib/hashtags", () => ({ CATEGORY_HASHTAGS: [] }));
+vi.mock("@/lib/apify", () => ({ fetchPostsForHashtag: vi.fn() }));
+vi.mock("@/lib/posts", () => ({ dedupePosts: vi.fn(() => []) }));
+vi.mock("@/lib/extraction", () => ({ extractProductMentions: vi.fn(() => []) }));
+vi.mock("@/lib/products", () => ({ resolveProductId: vi.fn() }));
+vi.mock("@/db/client", () => ({ db: { insert: vi.fn() } }));
 vi.mock("@/lib/recompute", () => ({ recomputeScores: vi.fn() }));
 
 import { GET } from "./route";
@@ -656,6 +883,8 @@ describe("GET /api/cron/ingest", () => {
 });
 ```
 
+With `CATEGORY_HASHTAGS` mocked to `[]`, the loop body never runs, so this test exercises only the auth guard and the happy-path response shape — matching the spec's testing section, which covers the full ingestion loop with the manual check in Task 12, not an automated test.
+
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `npm test`
@@ -667,11 +896,17 @@ Expected: FAIL — `route.ts` does not exist yet.
 ```ts
 import { NextResponse } from "next/server";
 import { db } from "@/db/client";
-import { products, trendSnapshots } from "@/db/schema";
-import { fetchEngagement, type Platform } from "@/lib/apify";
+import { trendSnapshots } from "@/db/schema";
+import { CATEGORY_HASHTAGS } from "@/lib/hashtags";
+import { fetchPostsForHashtag, type Platform, type RawPost } from "@/lib/apify";
+import { dedupePosts } from "@/lib/posts";
+import { extractProductMentions } from "@/lib/extraction";
+import { resolveProductId } from "@/lib/products";
 import { recomputeScores } from "@/lib/recompute";
 
 const PLATFORMS: Platform[] = ["tiktok", "instagram"];
+
+type Aggregate = { mentions: number; views: number; likes: number; comments: number };
 
 export async function GET(request: Request) {
   const authHeader = request.headers.get("authorization");
@@ -679,29 +914,50 @@ export async function GET(request: Request) {
     return new NextResponse("Unauthorized", { status: 401 });
   }
 
-  const allProducts = await db.select().from(products);
-
-  for (const product of allProducts) {
-    for (const keyword of product.keywords) {
-      for (const platform of PLATFORMS) {
-        try {
-          const engagement = await fetchEngagement(keyword, platform);
-          await db.insert(trendSnapshots).values({
-            productId: product.id,
-            platform,
-            snapshotDate: new Date(),
-            mentionsCount: engagement.mentions,
-            viewsCount: engagement.views,
-            likesCount: engagement.likes,
-            commentsCount: engagement.comments,
-          });
-        } catch (err) {
-          console.error(
-            `ingest failed for product=${product.id} keyword=${keyword} platform=${platform}`,
-            err
-          );
-        }
+  for (const platform of PLATFORMS) {
+    const allPosts: RawPost[] = [];
+    for (const hashtag of CATEGORY_HASHTAGS) {
+      try {
+        allPosts.push(...(await fetchPostsForHashtag(hashtag, platform)));
+      } catch (err) {
+        console.error(`ingest failed for hashtag=${hashtag} platform=${platform}`, err);
       }
+    }
+
+    const uniquePosts = dedupePosts(allPosts);
+    if (uniquePosts.length === 0) continue;
+
+    let mentionsByProduct: string[][];
+    try {
+      mentionsByProduct = await extractProductMentions(uniquePosts.map((p) => p.caption));
+    } catch (err) {
+      console.error(`extraction failed for platform=${platform}`, err);
+      continue;
+    }
+
+    const aggregates = new Map<string, Aggregate>();
+    uniquePosts.forEach((post, i) => {
+      for (const productName of mentionsByProduct[i]) {
+        const existing = aggregates.get(productName) ?? { mentions: 0, views: 0, likes: 0, comments: 0 };
+        existing.mentions += 1;
+        existing.views += post.views;
+        existing.likes += post.likes;
+        existing.comments += post.comments;
+        aggregates.set(productName, existing);
+      }
+    });
+
+    for (const [productName, agg] of aggregates) {
+      const productId = await resolveProductId(productName);
+      await db.insert(trendSnapshots).values({
+        productId,
+        platform,
+        snapshotDate: new Date(),
+        mentionsCount: agg.mentions,
+        viewsCount: agg.views,
+        likesCount: agg.likes,
+        commentsCount: agg.comments,
+      });
     }
   }
 
@@ -720,18 +976,18 @@ Expected: all `route.test.ts` tests PASS.
 
 ```bash
 git add src/app/api/cron/ingest
-git commit -m "feat: add cron ingestion route"
+git commit -m "feat: add cron ingestion route with auto-discovery pipeline"
 ```
 
 ---
 
-### Task 8: Vercel Cron Configuration
+### Task 10: Vercel Cron Configuration
 
 **Files:**
 - Create: `vercel.ts`
 
 **Interfaces:**
-- Consumes: the `/api/cron/ingest` route (Task 7).
+- Consumes: the `/api/cron/ingest` route (Task 9).
 - Produces: a deployed daily cron trigger. No code interface for later tasks.
 
 - [ ] **Step 1: Install `@vercel/config`**
@@ -752,14 +1008,15 @@ export const config: VercelConfig = {
 };
 ```
 
-- [ ] **Step 3: Set `CRON_SECRET` and `APIFY_TOKEN` on the Vercel project**
+- [ ] **Step 3: Set secrets on the Vercel project**
 
 ```bash
 vercel env add CRON_SECRET production
 vercel env add APIFY_TOKEN production
+vercel env add ANTHROPIC_API_KEY production
 ```
 
-(Vercel automatically sends `Authorization: Bearer <CRON_SECRET>` on cron-triggered requests once `CRON_SECRET` is set, matching the check in Task 7.)
+(Vercel automatically sends `Authorization: Bearer <CRON_SECRET>` on cron-triggered requests once `CRON_SECRET` is set, matching the check in Task 9. `ANTHROPIC_API_KEY` is a separate Anthropic API key from console.anthropic.com — not tied to any Claude.ai Pro/Max subscription.)
 
 - [ ] **Step 4: Commit**
 
@@ -770,7 +1027,7 @@ git commit -m "feat: schedule daily ingestion via Vercel Cron"
 
 ---
 
-### Task 9: Dashboard
+### Task 11: Dashboard
 
 **Files:**
 - Create: `src/app/ranked-list.tsx`
@@ -790,6 +1047,7 @@ type Item = {
   hypeScore: number | null;
   rank: number | null;
   history: number[];
+  isNew: boolean;
 };
 
 function Sparkline({ values }: { values: number[] }) {
@@ -817,7 +1075,10 @@ export function RankedList({ items }: { items: Item[] }) {
           className="flex items-center justify-between rounded border border-gray-200 p-4"
         >
           <div>
-            <div className="font-medium">{item.name}</div>
+            <div className="font-medium">
+              {item.name}
+              {item.isNew && <span className="ml-2 text-xs text-amber-600">🆕 baru terdeteksi</span>}
+            </div>
             {item.hypeScore === null ? (
               <div className="text-sm text-gray-400">belum cukup data</div>
             ) : (
@@ -843,11 +1104,14 @@ import { RankedList } from "./ranked-list";
 
 export const dynamic = "force-dynamic";
 
+const NEW_BADGE_WINDOW_MS = 2 * 24 * 60 * 60 * 1000;
+
 export default async function DashboardPage() {
   const rows = await db
     .select({
       productId: products.id,
       name: products.name,
+      firstSeenAt: products.firstSeenAt,
       hypeScore: productScores.hypeScore,
       rank: productScores.rank,
     })
@@ -859,9 +1123,11 @@ export default async function DashboardPage() {
     .from(trendSnapshots)
     .orderBy(asc(trendSnapshots.snapshotDate));
 
+  const now = Date.now();
   const items = rows
     .map((row) => ({
       ...row,
+      isNew: now - row.firstSeenAt.getTime() < NEW_BADGE_WINDOW_MS,
       history: allSnapshots
         .filter((s) => s.productId === row.productId)
         .map((s) => s.viewsCount + s.likesCount + s.commentsCount),
@@ -886,12 +1152,12 @@ Expected: build completes with no errors.
 
 ```bash
 git add src/app/page.tsx src/app/ranked-list.tsx
-git commit -m "feat: add seller-facing hype dashboard"
+git commit -m "feat: add seller-facing hype dashboard with new-product badge"
 ```
 
 ---
 
-### Task 10: Manual End-to-End Verification
+### Task 12: Manual End-to-End Verification
 
 **Files:** none (verification only).
 
@@ -911,23 +1177,23 @@ curl -H "Authorization: Bearer $CRON_SECRET" https://<preview-url>/api/cron/inge
 
 Expected: `{"ok":true}`.
 
-- [ ] **Step 3: Verify snapshots were written**
+- [ ] **Step 3: Verify products were discovered and snapshots written**
 
 ```bash
 npx drizzle-kit studio
 ```
 
-Expected: `trend_snapshots` has one row per (product, platform) pulled during Step 2.
+Expected: `products` has rows with names not seeded anywhere in the code — proof the discovery step actually worked — and `trend_snapshots` has matching rows.
 
 - [ ] **Step 4: Verify the dashboard renders**
 
 Open `https://<preview-url>/` in a browser.
-Expected: every product shows "belum cukup data" (correct — only one snapshot exists per product so far, and the spec requires ≥2 before a score is computed).
+Expected: discovered products show "belum cukup data" and a "🆕 baru terdeteksi" badge (correct — only one snapshot exists per product so far, and the spec requires ≥2 before a score is computed).
 
 - [ ] **Step 5: Trigger ingestion a second time and re-check**
 
 Re-run Step 2, then reload the dashboard.
-Expected: products now show a numeric score and a sparkline with 2 points, ranked highest-score-first.
+Expected: products with ≥2 snapshots now show a numeric score and a sparkline, ranked highest-score-first; the "new" badge disappears after 2 days per `NEW_BADGE_WINDOW_MS`.
 
 - [ ] **Step 6: Promote to production (only if the user asks for it)**
 
@@ -939,6 +1205,6 @@ vercel deploy --prod
 
 ## Self-Review Notes
 
-- **Spec coverage:** Project scaffold (Task 1) → schema (Task 2) → seed (Task 3) → scoring (Task 4) → ingestion client (Task 5) → recompute (Task 6) → cron route (Task 7) → cron schedule (Task 8) → dashboard (Task 9) → manual verification (Task 10) covers every section of the spec: components, data model, scoring, workflow mechanism, error handling (per-keyword skip in Task 7, "not enough data yet" in Tasks 4/9), and testing (Vitest on the two logic-bearing modules, manual check for the DB-touching glue, matching the spec's own testing scope).
-- **Type consistency checked:** `SnapshotInput` (Task 4) matches the shape returned by `db.select().from(trendSnapshots)` (Task 2) — same field names (`snapshotDate`, `mentionsCount`, `viewsCount`, `likesCount`, `commentsCount`) used consistently in Task 6. `fetchEngagement`'s return type `RawEngagement` (Task 5) matches the fields written into `trendSnapshots` in Task 7. `recomputeScores` (Task 6) is the exact name imported in Task 7.
-- **No placeholders:** every step has runnable code or an exact command; no "TBD" or "add error handling" left unresolved.
+- **Spec coverage:** scaffold (1) → schema (2) → hashtag net (3) → scoring (4) → Apify client + dedup (5) → extraction (6) → product resolution (7) → recompute (8) → cron route (9) → cron schedule (10) → dashboard (11) → manual verification (12) covers every section of the revised spec: discovery via category hashtags (not a seller-supplied list), dedup, Claude-based extraction and normalization, auto-promotion of new products (no approval queue), scoring, error handling (per-hashtag and per-extraction-call skip-and-continue, "not enough data yet"), and testing (Vitest on every pure/mockable module, manual check for DB-touching glue — matching the spec's own testing scope).
+- **Type consistency checked:** `RawPost` (Task 5) is produced by `fetchPostsForHashtag` and consumed by `dedupePosts` and the route (Task 9) with the same shape throughout. `extractProductMentions`'s return type (`string[][]`, parallel to its input) is consumed correctly in Task 9 via `mentionsByProduct[i]` indexed against `uniquePosts`. `resolveProductId`'s signature (Task 7) matches its call site in Task 9. `SnapshotInput` (Task 4) matches the shape of rows selected from `trendSnapshots` (Task 2) and is used consistently in Task 8.
+- **No placeholders:** every step has runnable code or an exact command; no "TBD" or "add error handling" left unresolved. The Haiku 4.5 `effort`-unsupported gotcha is called out inline in Task 6 rather than silently guessed.
