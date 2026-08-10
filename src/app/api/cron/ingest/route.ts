@@ -8,23 +8,29 @@ import { extractProductMentions } from "@/lib/extraction";
 import { resolveProductId } from "@/lib/products";
 import { recomputeScores } from "@/lib/recompute";
 
+export const maxDuration = 300;
+
 const PLATFORMS: Platform[] = ["tiktok", "instagram"];
 
 type Aggregate = { mentions: number; views: number; likes: number; comments: number };
 
 export async function GET(request: Request) {
   const authHeader = request.headers.get("authorization");
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+  const secret = process.env.CRON_SECRET;
+  if (!secret || authHeader !== `Bearer ${secret}`) {
     return new NextResponse("Unauthorized", { status: 401 });
   }
 
   for (const platform of PLATFORMS) {
     const allPosts: RawPost[] = [];
-    for (const hashtag of CATEGORY_HASHTAGS) {
-      try {
-        allPosts.push(...(await fetchPostsForHashtag(hashtag, platform)));
-      } catch (err) {
-        console.error(`ingest failed for hashtag=${hashtag} platform=${platform}`, err);
+    const results = await Promise.allSettled(
+      CATEGORY_HASHTAGS.map((hashtag) => fetchPostsForHashtag(hashtag, platform))
+    );
+    for (const [i, result] of results.entries()) {
+      if (result.status === "fulfilled") {
+        allPosts.push(...result.value);
+      } else {
+        console.error(`ingest failed for hashtag=${CATEGORY_HASHTAGS[i]} platform=${platform}`, result.reason);
       }
     }
 

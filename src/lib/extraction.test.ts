@@ -53,4 +53,36 @@ describe("extractProductMentions", () => {
     expect(result).toEqual([]);
     expect(mockParse).not.toHaveBeenCalled();
   });
+
+  it("chunks input larger than CHUNK_SIZE into multiple API calls, concatenated in order", async () => {
+    const captions = Array.from({ length: 85 }, (_, i) => `caption ${i}`);
+
+    mockParse.mockImplementation(async () => ({
+      parsed_output: {
+        // Each chunk only knows its own local indices (0-based per chunk).
+        results: [{ index: 0, products: ["produk"] }],
+      },
+    }));
+
+    const result = await extractProductMentions(captions);
+
+    // 85 captions / 40 per chunk => 3 calls (40, 40, 5)
+    expect(mockParse).toHaveBeenCalledTimes(3);
+    expect(result).toHaveLength(85);
+    // index 0 of each chunk maps to global positions 0, 40, 80
+    expect(result[0]).toEqual(["produk"]);
+    expect(result[40]).toEqual(["produk"]);
+    expect(result[80]).toEqual(["produk"]);
+    // everything else in each chunk had no matching index -> []
+    expect(result[1]).toEqual([]);
+    expect(result[39]).toEqual([]);
+  });
+
+  it("treats a missing parsed_output as no results for that chunk instead of throwing", async () => {
+    mockParse.mockResolvedValue({ parsed_output: null });
+
+    const result = await extractProductMentions(["a caption", "another caption"]);
+
+    expect(result).toEqual([[], []]);
+  });
 });

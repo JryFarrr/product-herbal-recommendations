@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, notInArray } from "drizzle-orm";
 import { db } from "@/db/client";
 import { products, trendSnapshots, productScores } from "@/db/schema";
 import { scoreProductFromSnapshots, rankProducts } from "@/lib/scoring";
@@ -22,6 +22,12 @@ export async function recomputeScores(): Promise<void> {
   }
 
   const ranked = rankProducts(scored);
+
+  // product_scores holds latest value only — drop rows for products that no
+  // longer score (e.g. their window went empty) so stale entries don't
+  // linger and corrupt rank ordering.
+  const keep = ranked.map((r) => r.productId);
+  await db.delete(productScores).where(keep.length ? notInArray(productScores.productId, keep) : undefined);
 
   for (const { productId, hypeScore, rank } of ranked) {
     await db

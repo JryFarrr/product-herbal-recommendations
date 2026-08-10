@@ -26,11 +26,23 @@ Rules:
 - A caption can mention zero, one, or multiple products.
 - Return exactly one result per input caption, in any order, using the given index to match it back.`;
 
+// ponytail: fixed chunk size against a fixed max_tokens; tune if Haiku's
+// practical output cap changes.
+const CHUNK_SIZE = 40;
+
 // Note: effort is intentionally omitted — output_config.effort is not
 // supported on Haiku 4.5 and returns a 400 if set.
 export async function extractProductMentions(captions: string[]): Promise<string[][]> {
   if (captions.length === 0) return [];
 
+  const results: string[][] = [];
+  for (let i = 0; i < captions.length; i += CHUNK_SIZE) {
+    results.push(...(await extractChunk(captions.slice(i, i + CHUNK_SIZE))));
+  }
+  return results;
+}
+
+async function extractChunk(captions: string[]): Promise<string[][]> {
   const numbered = captions.map((c, i) => `${i}. ${c}`).join("\n");
 
   const response = await client.messages.parse({
@@ -40,6 +52,11 @@ export async function extractProductMentions(captions: string[]): Promise<string
     messages: [{ role: "user", content: `${EXTRACTION_PROMPT}\n\nCaptions:\n${numbered}` }],
   });
 
-  const byIndex = new Map(response.parsed_output!.results.map((r) => [r.index, r.products]));
+  if (!response.parsed_output) {
+    console.warn("extractChunk: missing parsed_output, treating chunk as no results");
+    return captions.map(() => []);
+  }
+
+  const byIndex = new Map(response.parsed_output.results.map((r) => [r.index, r.products]));
   return captions.map((_, i) => byIndex.get(i) ?? []);
 }

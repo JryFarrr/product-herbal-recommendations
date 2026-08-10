@@ -28,4 +28,13 @@ describe("GET /api/cron/ingest", () => {
     const response = await GET(request);
     expect(response.status).toBe(200);
   });
+
+  it("rejects 'Bearer undefined' when CRON_SECRET is unset (fail closed, not open)", async () => {
+    delete process.env.CRON_SECRET;
+    const request = new Request("http://localhost/api/cron/ingest", {
+      headers: { authorization: "Bearer undefined" },
+    });
+    const response = await GET(request);
+    expect(response.status).toBe(401);
+  });
 });

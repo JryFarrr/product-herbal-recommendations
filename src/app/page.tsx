@@ -19,6 +19,8 @@ export default async function DashboardPage() {
     .from(products)
     .leftJoin(productScores, eq(products.id, productScores.productId));
 
+  // ponytail: loads every snapshot row on every page view; fine at v1 scale
+  // (8-20 products), revisit if this table grows large once cron is enabled
   const allSnapshots = await db
     .select()
     .from(trendSnapshots)
@@ -29,11 +31,20 @@ export default async function DashboardPage() {
     .map((row) => ({
       ...row,
       isNew: now - row.firstSeenAt.getTime() < NEW_BADGE_WINDOW_MS,
-      history: allSnapshots
-        .filter((s) => s.productId === row.productId)
-        .map((s) => s.viewsCount + s.likesCount + s.commentsCount),
+      // One snapshot row is written per (product, platform) per run, so
+      // group by date (summing across platforms) before charting — otherwise
+      // the sparkline alternates TikTok/Instagram magnitudes into a sawtooth.
+      history: Object.values(
+        allSnapshots
+          .filter((s) => s.productId === row.productId)
+          .reduce<Record<string, number>>((acc, s) => {
+            const k = s.snapshotDate.toISOString().slice(0, 10);
+            acc[k] = (acc[k] ?? 0) + s.viewsCount + s.likesCount + s.commentsCount;
+            return acc;
+          }, {})
+      ),
     }))
-    .sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity));
+    .sort((a, b) => ((a.rank ?? Infinity) === (b.rank ?? Infinity) ? 0 : (a.rank ?? Infinity) - (b.rank ?? Infinity)));
 
   return (
     <main className="mx-auto max-w-2xl px-6 py-10">
