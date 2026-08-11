@@ -26,7 +26,11 @@ type ApifyItem = {
 
 async function runApifyActor(actorId: string, input: Record<string, unknown>): Promise<ApifyItem[]> {
   const token = process.env.APIFY_TOKEN;
-  const url = `https://api.apify.com/v2/acts/${actorId}/run-sync-get-dataset-items?token=${token}`;
+  // Apify's REST path takes one segment per actor ID — "owner/name" (the
+  // human-readable form shown in the Apify console) must become "owner~name"
+  // or the literal "/" splits it into an extra path segment and 404s.
+  const pathSafeActorId = actorId.replace("/", "~");
+  const url = `https://api.apify.com/v2/acts/${pathSafeActorId}/run-sync-get-dataset-items?token=${token}`;
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
