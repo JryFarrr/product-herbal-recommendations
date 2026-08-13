@@ -5,6 +5,11 @@ export const products = pgTable("products", {
   name: text("name").notNull().unique(),
   category: text("category").notNull().default("herbal"),
   firstSeenAt: timestamp("first_seen_at", { mode: "date" }).notNull().defaultNow(),
+  priceRange: text("price_range"),
+  specificity: text("specificity", { enum: ["general", "disease_specific"] }),
+  processing: text("processing", { enum: ["raw", "processed"] }),
+  form: text("form", { enum: ["drink", "food"] }),
+  certification: text("certification"),
 });
 
 export const trendSnapshots = pgTable("trend_snapshots", {
@@ -19,11 +24,21 @@ export const trendSnapshots = pgTable("trend_snapshots", {
   pulledAt: timestamp("pulled_at", { mode: "date" }).notNull().defaultNow(),
 });
 
+export const competitorSnapshots = pgTable("competitor_snapshots", {
+  id: serial("id").primaryKey(),
+  productId: integer("product_id").notNull().references(() => products.id),
+  snapshotDate: timestamp("snapshot_date", { mode: "date" }).notNull(),
+  sellerCount: integer("seller_count").notNull(),
+  pulledAt: timestamp("pulled_at", { mode: "date" }).notNull().defaultNow(),
+});
+
 export const productScores = pgTable("product_scores", {
   productId: integer("product_id")
     .primaryKey()
     .references(() => products.id),
   hypeScore: real("hype_score").notNull(),
   rank: integer("rank").notNull(),
+  opportunityScore: real("opportunity_score"),
+  opportunityRank: integer("opportunity_rank"),
   computedAt: timestamp("computed_at", { mode: "date" }).notNull().defaultNow(),
 });
