@@ -3,8 +3,14 @@ type Item = {
   name: string;
   hypeScore: number | null;
   rank: number | null;
+  opportunityScore: number | null;
+  opportunityRank: number | null;
   history: number[];
   isNew: boolean;
+  priceRange: string | null;
+  specificity: string | null;
+  processing: string | null;
+  form: string | null;
 };
 
 function Sparkline({ values }: { values: number[] }) {
@@ -23,28 +29,39 @@ function Sparkline({ values }: { values: number[] }) {
   );
 }
 
-export function RankedList({ items }: { items: Item[] }) {
+export function RankedList({ items, variant }: { items: Item[]; variant: "trend" | "opportunity" }) {
+  const sorted = [...items].sort((a, b) => {
+    const ra = (variant === "trend" ? a.rank : a.opportunityRank) ?? Infinity;
+    const rb = (variant === "trend" ? b.rank : b.opportunityRank) ?? Infinity;
+    return ra === rb ? 0 : ra - rb;
+  });
+
   return (
     <ol className="flex flex-col gap-3">
-      {items.map((item) => (
-        <li
-          key={item.productId}
-          className="flex items-center justify-between rounded border border-gray-200 p-4"
-        >
-          <div>
-            <div className="font-medium">
-              {item.name}
-              {item.isNew && <span className="ml-2 text-xs text-amber-600">🆕 baru terdeteksi</span>}
+      {sorted.map((item) => {
+        const score = variant === "trend" ? item.hypeScore : item.opportunityScore;
+        return (
+          <li
+            key={item.productId}
+            className="flex items-center justify-between rounded border border-gray-200 p-4"
+          >
+            <div>
+              <div className="font-medium">
+                {item.name}
+                {item.isNew && <span className="ml-2 text-xs text-amber-600">🆕 baru terdeteksi</span>}
+              </div>
+              {score === null ? (
+                <div className="text-sm text-gray-400">belum cukup data</div>
+              ) : (
+                <div className="text-sm text-gray-500">skor: {score.toFixed(2)}</div>
+              )}
             </div>
-            {item.hypeScore === null ? (
-              <div className="text-sm text-gray-400">belum cukup data</div>
-            ) : (
-              <div className="text-sm text-gray-500">skor: {item.hypeScore.toFixed(2)}</div>
-            )}
-          </div>
-          <Sparkline values={item.history} />
-        </li>
-      ))}
+            <Sparkline values={item.history} />
+          </li>
+        );
+      })}
     </ol>
   );
 }
+
+export type { Item as RankedListItem };
