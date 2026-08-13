@@ -39,5 +39,11 @@ export async function countShopeeSellersForProduct(productName: string): Promise
       .map(String)
   );
 
+  if (items.length > 0 && shopIds.size === 0) {
+    console.warn(
+      `shopee: got ${items.length} listings for "${productName}" but found no recognizable shop id field (checked shopId/shop_id/sellerId) — the actor's output shape may have changed`
+    );
+  }
+
   return shopIds.size;
 }

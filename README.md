@@ -24,19 +24,22 @@ kompetitor.
 
 ## Mode Pengecekan
 
-Sistemnya sendiri tidak peduli dipanggil manual atau otomatis — jadi ini
-bisa mulai dari yang paling hemat, dan naik ke otomatis kapan saja tanpa
-bongkar ulang.
+Saat ini sistemnya hanya bisa dipicu manual: ekstraksi nama produk jalan
+lewat Ollama lokal, jadi endpoint ingest cuma bisa dipanggil dari sesi
+`npm run dev` di komputer yang ada Ollama-nya — belum bisa dipicu dari
+server terjadwal seperti Vercel Cron.
 
 | Mode | Cara jalan | Biaya | Dapat sinyal "lagi naik"? |
 |---|---|---|---|
 | **Sekali cek aja** | Dijalankan manual 1x, gak diulang | Paling murah (~gratis, masuk kredit Apify) | ❌ Tidak — jadi cuma daftar statis "produk apa yang lagi dibahas", bukan tren |
-| **Manual, 2x jarak beberapa hari (v1 — dipakai sekarang)** | Dijalankan manual, lalu diulang manual 3–7 hari kemudian | ~Rp0, kemungkinan besar masih masuk kredit gratis Apify | ✅ Ya — tapi cuma sekali laporan, harus diulang manual tiap mau lihat update |
-| **Otomatis harian (upgrade nanti)** | Vercel Cron, jalan sendiri tiap hari | ~$40–52/bulan (lihat tabel biaya) | ✅ Ya, dan dashboard-nya terus update sendiri tiap hari |
+| **Manual, 2x jarak beberapa hari (dipakai sekarang)** | Dijalankan manual, lalu diulang manual 3–7 hari kemudian | ~Rp0, kemungkinan besar masih masuk kredit gratis Apify | ✅ Ya — tapi cuma sekali laporan, harus diulang manual tiap mau lihat update |
+| **Otomatis harian (upgrade nanti)** | Vercel Cron, jalan sendiri tiap hari — **belum bisa saat ini**, lihat catatan di atas | ~$40–52/bulan (lihat tabel biaya) | ✅ Ya, dan dashboard-nya terus update sendiri tiap hari |
 
-v1 dibangun pakai mode manual 2x — kalau nanti mau upgrade ke otomatis
-harian, tinggal aktifkan satu konfigurasi tambahan (Task 10 di rencana
-implementasi), tidak perlu bongkar kode yang sudah ada.
+Revisi ini dibangun pakai mode manual 2x. Upgrade ke otomatis harian
+**bukan** lagi soal "tinggal aktifkan satu konfigurasi tambahan" — karena
+ekstraksi sekarang bergantung ke Ollama yang jalan lokal, upgrade itu
+butuh mindahin dulu proses ekstraksinya keluar dari Ollama lokal (misalnya
+ke API cloud) sebelum ingest bisa dijadwalkan otomatis di server.
 
 ## Batasan Versi Awal (v1)
 
@@ -53,7 +56,7 @@ implementasi), tidak perlu bongkar kode yang sudah ada.
 | **Hosting web** (Vercel) | Gratis untuk mulai | Upgrade (~$20/bulan) hanya kalau butuh performa lebih besar |
 | **Database** (Neon Postgres) | Gratis untuk mulai | Cukup untuk 8–20 produk yang dipantau; upgrade kalau riwayat datanya sudah menumpuk banyak (bulanan) |
 | **Data TikTok/Instagram** (Apify) | **Rp0 di mode manual v1** | Kredit gratis Apify (~$5/bulan) kemungkinan besar cukup untuk 2x pengecekan manual per minggu-ish; baru perlu paket berbayar (~$39/bulan) kalau upgrade ke pengecekan otomatis harian |
-| **AI buat baca & rapikan nama produk** (Claude API) | **Rp0–kecil di mode manual v1** | API key terpisah, dibayar lewat console.anthropic.com — **bukan** bagian dari langganan Claude Pro/Max yang mungkin sudah kamu punya. Di mode harian nanti sekitar ~$1,5/bulan |
+| **AI buat baca & rapikan nama produk** (Ollama lokal) | **Rp0** | Jalan di model lokal (Ollama + qwen2.5:7b) di komputer sendiri, bukan API berbayar — gak ada biaya per-request. Butuh Ollama ter-install lokal dan modelnya sudah di-pull |
 | **Nama domain** (opsional) | ~Rp150.000–250.000/tahun | Hanya kalau mau alamat sendiri (misal namatoko.com), bukan alamat gratis dari Vercel |
 | **Jasa development** | Rp0 | Dibangun sendiri, tidak ada biaya developer terpisah |
 

@@ -45,7 +45,9 @@ async function extractChunk(captions: string[]): Promise<string[][]> {
       messages: [{ role: "user", content: `${EXTRACTION_PROMPT}\n\nCaptions:\n${numbered}` }],
       format: "json",
       stream: false,
+      options: { num_ctx: 8192 },
     }),
+    signal: AbortSignal.timeout(120_000),
   });
 
   if (!res.ok) {

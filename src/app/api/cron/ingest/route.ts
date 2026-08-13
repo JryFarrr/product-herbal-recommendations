@@ -23,6 +23,9 @@ export async function GET(request: Request) {
   }
 
   const discoveredProducts = new Map<string, number>();
+  let platformsFailed = 0;
+  let competitorOk = 0;
+  let competitorFailed = 0;
 
   for (const platform of PLATFORMS) {
     const allPosts: RawPost[] = [];
@@ -45,6 +48,7 @@ export async function GET(request: Request) {
       mentionsByProduct = await extractProductMentions(uniquePosts.map((p) => p.caption));
     } catch (err) {
       console.error(`extraction failed for platform=${platform}`, err);
+      platformsFailed += 1;
       continue;
     }
 
@@ -83,12 +87,27 @@ export async function GET(request: Request) {
         snapshotDate: new Date(),
         sellerCount,
       });
+      competitorOk += 1;
     } catch (err) {
       console.error(`competitor scrape failed for product=${productName}`, err);
+      competitorFailed += 1;
     }
   }
 
   await recomputeScores();
 
-  return NextResponse.json({ ok: true });
+  if (platformsFailed === PLATFORMS.length) {
+    return NextResponse.json(
+      { ok: false, error: "all platforms failed extraction", platformsFailed },
+      { status: 500 }
+    );
+  }
+
+  return NextResponse.json({
+    ok: true,
+    products: discoveredProducts.size,
+    platformsFailed,
+    competitorOk,
+    competitorFailed,
+  });
 }
