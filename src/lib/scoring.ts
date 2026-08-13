@@ -14,16 +14,16 @@ export type SnapshotInput = {
 };
 
 const GROWTH_FLOOR = 10;
+const STDDEV_EPSILON = 0.01;
 
 function engagementTotal(w: EngagementWindow): number {
   return w.views + w.likes + w.comments;
 }
 
-export function computeHypeScore(nowWindow: EngagementWindow, prevWindow: EngagementWindow): number {
+export function computeGrowthRate(nowWindow: EngagementWindow, prevWindow: EngagementWindow): number {
   const now = engagementTotal(nowWindow);
   const prev = engagementTotal(prevWindow);
-  const growthRate = (now - prev) / Math.max(prev, GROWTH_FLOOR);
-  return growthRate * Math.log(1 + now);
+  return (now - prev) / Math.max(prev, GROWTH_FLOOR);
 }
 
 function sumWindow(rows: SnapshotInput[]): EngagementWindow {
@@ -38,7 +38,7 @@ function sumWindow(rows: SnapshotInput[]): EngagementWindow {
   );
 }
 
-export function scoreProductFromSnapshots(
+export function growthRateFromSnapshots(
   snapshots: SnapshotInput[],
   referenceDate: Date,
   windowDays = 3
@@ -52,7 +52,23 @@ export function scoreProductFromSnapshots(
   const prevWindow = snapshots.filter((s) => s.snapshotDate < cutoff);
   if (nowWindow.length === 0 || prevWindow.length === 0) return null;
 
-  return computeHypeScore(sumWindow(nowWindow), sumWindow(prevWindow));
+  return computeGrowthRate(sumWindow(nowWindow), sumWindow(prevWindow));
+}
+
+export function computeTrendScores(
+  growthRates: { productId: number; growthRate: number }[]
+): { productId: number; hypeScore: number }[] {
+  if (growthRates.length === 0) return [];
+
+  const values = growthRates.map((g) => g.growthRate);
+  const mean = values.reduce((a, b) => a + b, 0) / values.length;
+  const variance = values.reduce((a, b) => a + (b - mean) ** 2, 0) / values.length;
+  const stddev = Math.sqrt(variance);
+
+  return growthRates.map((g) => ({
+    productId: g.productId,
+    hypeScore: (g.growthRate - mean) / Math.max(stddev, STDDEV_EPSILON),
+  }));
 }
 
 export function rankProducts(
