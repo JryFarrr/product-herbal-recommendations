@@ -38,6 +38,27 @@ describe("computeOpportunityScores", () => {
     expect(first.opportunityScore).toBeGreaterThan(second.opportunityScore);
   });
 
+  it("weighs trend more heavily than competition per W_TREND/W_COMPETITION (0.6/0.4)", () => {
+    // Product A: high trend, bad competition (many sellers)
+    // Product B: barely-positive trend, great competition (almost no sellers)
+    // With trend weighted more (0.6) than competition (0.4), A should win.
+    // If the weights were swapped (or competition were weighted more), B would win instead —
+    // this test would catch that regression, unlike the "dominates on both axes" test above.
+    const result = computeOpportunityScores(
+      [
+        { productId: 1, hypeScore: 3.0 },
+        { productId: 2, hypeScore: 0.1 },
+      ],
+      [
+        { productId: 1, sellerCount: 100 },
+        { productId: 2, sellerCount: 1 },
+      ]
+    );
+    const a = result.find((r) => r.productId === 1)!;
+    const b = result.find((r) => r.productId === 2)!;
+    expect(a.opportunityScore).toBeGreaterThan(b.opportunityScore);
+  });
+
   it("does not divide by zero when every eligible product has identical scores", () => {
     const result = computeOpportunityScores(
       [
