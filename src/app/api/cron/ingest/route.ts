@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db/client";
-import { trendSnapshots } from "@/db/schema";
+import { trendSnapshots, competitorSnapshots } from "@/db/schema";
 import { CATEGORY_HASHTAGS } from "@/lib/hashtags";
 import { fetchPostsForHashtag, type Platform, type RawPost } from "@/lib/apify";
 import { dedupePosts } from "@/lib/posts";
 import { extractProductMentions } from "@/lib/extraction";
 import { resolveProductId } from "@/lib/products";
+import { countShopeeSellersForProduct } from "@/lib/shopee";
 import { recomputeScores } from "@/lib/recompute";
 
 export const maxDuration = 300;
@@ -20,6 +21,8 @@ export async function GET(request: Request) {
   if (!secret || authHeader !== `Bearer ${secret}`) {
     return new NextResponse("Unauthorized", { status: 401 });
   }
+
+  const discoveredProducts = new Map<string, number>();
 
   for (const platform of PLATFORMS) {
     const allPosts: RawPost[] = [];
@@ -59,6 +62,7 @@ export async function GET(request: Request) {
 
     for (const [productName, agg] of aggregates) {
       const productId = await resolveProductId(productName);
+      discoveredProducts.set(productName, productId);
       await db.insert(trendSnapshots).values({
         productId,
         platform,
@@ -68,6 +72,19 @@ export async function GET(request: Request) {
         likesCount: agg.likes,
         commentsCount: agg.comments,
       });
+    }
+  }
+
+  for (const [productName, productId] of discoveredProducts) {
+    try {
+      const sellerCount = await countShopeeSellersForProduct(productName);
+      await db.insert(competitorSnapshots).values({
+        productId,
+        snapshotDate: new Date(),
+        sellerCount,
+      });
+    } catch (err) {
+      console.error(`competitor scrape failed for product=${productName}`, err);
     }
   }
 
