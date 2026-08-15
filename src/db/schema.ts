@@ -21,6 +21,11 @@ export const trendSnapshots = pgTable("trend_snapshots", {
   viewsCount: integer("views_count").notNull(),
   likesCount: integer("likes_count").notNull(),
   commentsCount: integer("comments_count").notNull(),
+  // One representative caption from this run's aggregated posts for this
+  // product (first one seen), not "the" caption — a single snapshot row
+  // already sums many posts. Shown on the dashboard as "why is this
+  // trending" evidence.
+  sampleCaption: text("sample_caption"),
   pulledAt: timestamp("pulled_at", { mode: "date" }).notNull().defaultNow(),
 });
 

@@ -13,7 +13,13 @@ export const maxDuration = 300;
 
 const PLATFORMS: Platform[] = ["tiktok", "instagram"];
 
-type Aggregate = { mentions: number; views: number; likes: number; comments: number };
+type Aggregate = {
+  mentions: number;
+  views: number;
+  likes: number;
+  comments: number;
+  sampleCaption: string | null;
+};
 
 export async function GET(request: Request) {
   const authHeader = request.headers.get("authorization");
@@ -55,11 +61,16 @@ export async function GET(request: Request) {
     const aggregates = new Map<string, Aggregate>();
     uniquePosts.forEach((post, i) => {
       for (const productName of mentionsByProduct[i]) {
-        const existing = aggregates.get(productName) ?? { mentions: 0, views: 0, likes: 0, comments: 0 };
+        const existing =
+          aggregates.get(productName) ?? { mentions: 0, views: 0, likes: 0, comments: 0, sampleCaption: null };
         existing.mentions += 1;
         existing.views += post.views;
         existing.likes += post.likes;
         existing.comments += post.comments;
+        // ||= not ??=: src/lib/apify.ts defaults a missing caption to "",
+        // not null — an empty string would otherwise permanently lock out a
+        // real caption from a later post in the same run.
+        existing.sampleCaption ||= post.caption;
         aggregates.set(productName, existing);
       }
     });
@@ -75,6 +86,7 @@ export async function GET(request: Request) {
         viewsCount: agg.views,
         likesCount: agg.likes,
         commentsCount: agg.comments,
+        sampleCaption: agg.sampleCaption,
       });
     }
   }

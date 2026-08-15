@@ -1,26 +1,148 @@
 @import "tailwindcss";
 
+/*
+  Sage-green clinic palette, matched to the reference: a neutral warm-gray
+  canvas, white cards, ONE primary accent (sage green) carrying the UI —
+  logo, nav, rings, fills. Gold is demoted to a semantic-only role: it
+  appears ONLY paired with green to mean "trend vs. competition" (the
+  opportunity ring, the 3D scene) — never as a general-purpose accent.
+*/
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+  --canvas: #f7f7f5;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #eeeeeb;
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --ink: #1c1c1a;
+  --ink-secondary: #5f5f58;
+  --ink-muted: #96958c;
+  --ink-on-dark: #f3f5f0;
+  --ink-on-dark-secondary: #b9c4b2;
+
+  --border: rgba(20, 20, 18, 0.08);
+  --border-strong: rgba(20, 20, 18, 0.15);
+
+  --gold: #c99a3a;
+  --gold-soft: #f3e6c4;
+  --gold-on-dark: #e0b55c;
+
+  --green: #6f8f5a;
+  --green-soft: #e2e9da;
+  --green-on-dark: #93b57e;
+
+  --terracotta: #b8543f;
+  --terracotta-soft: #f2dbd3;
+
+  --dark-surface-from: #2f4326;
+  --dark-surface-to: #142112;
+
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 22px;
+
+  --shadow-card: 0 1px 2px rgba(30, 30, 26, 0.04), 0 6px 16px -8px rgba(30, 30, 26, 0.12);
+  --shadow-raised: 0 2px 4px rgba(30, 30, 26, 0.06), 0 12px 28px -10px rgba(30, 30, 26, 0.18);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --canvas: #17170f;
+    --surface: #1f2016;
+    --surface-raised: #262718;
+    --surface-sunken: #121309;
+
+    --ink: #f0f1ea;
+    --ink-secondary: #c3c4b8;
+    --ink-muted: #83836f;
+    --ink-on-dark: #f3f5f0;
+    --ink-on-dark-secondary: #b9c4b2;
+
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.14);
+
+    --gold: #e0b55c;
+    --gold-soft: rgba(224, 181, 92, 0.16);
+    --gold-on-dark: #e0b55c;
+
+    --green: #93b57e;
+    --green-soft: rgba(147, 181, 126, 0.16);
+    --green-on-dark: #93b57e;
+
+    --terracotta: #d9836b;
+    --terracotta-soft: rgba(217, 131, 107, 0.16);
+
+    --dark-surface-from: #26381f;
+    --dark-surface-to: #0e1710;
+
+    --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --shadow-raised: 0 0 0 1px rgba(255, 255, 255, 0.08);
   }
 }
 
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-sunken: var(--surface-sunken);
+
+  --color-ink: var(--ink);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-on-dark: var(--ink-on-dark);
+  --color-ink-on-dark-secondary: var(--ink-on-dark-secondary);
+
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+
+  --color-gold: var(--gold);
+  --color-gold-soft: var(--gold-soft);
+  --color-gold-on-dark: var(--gold-on-dark);
+
+  --color-green: var(--green);
+  --color-green-soft: var(--green-soft);
+  --color-green-on-dark: var(--green-on-dark);
+
+  --color-terracotta: var(--terracotta);
+  --color-terracotta-soft: var(--terracotta-soft);
+
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+
+  --font-sans: var(--font-geist-sans);
+  --font-display: var(--font-fredoka);
+}
+
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+.font-display {
+  font-family: var(--font-display);
+  text-wrap: balance;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.card {
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+
+.card-raised {
+  box-shadow: var(--shadow-raised);
+}
+
+.dark-card {
+  background: linear-gradient(160deg, var(--dark-surface-from), var(--dark-surface-to));
+  color: var(--ink-on-dark);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
 }

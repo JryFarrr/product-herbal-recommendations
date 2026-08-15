@@ -1,0 +1,1 @@
+ALTER TABLE "trend_snapshots" ADD COLUMN "sample_caption" text;

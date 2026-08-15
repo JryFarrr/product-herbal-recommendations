@@ -15,6 +15,13 @@
       "when": 1786626675315,
       "tag": "0001_worthless_exodus",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1786809472915,
+      "tag": "0002_bumpy_legion",
+      "breakpoints": true
     }
   ]
 }
