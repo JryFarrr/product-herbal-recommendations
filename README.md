@@ -49,23 +49,6 @@ ke API cloud) sebelum ingest bisa dijadwalkan otomatis di server.
 - Produk baru masuk otomatis begitu terdeteksi, tanpa perlu di-approve
   manual dulu.
 
-## Perkiraan Biaya
-
-| Kebutuhan | Biaya | Catatan |
-|---|---|---|
-| **Hosting web** (Vercel) | Gratis untuk mulai | Upgrade (~$20/bulan) hanya kalau butuh performa lebih besar |
-| **Database** (Neon Postgres) | Gratis untuk mulai | Cukup untuk 8–20 produk yang dipantau; upgrade kalau riwayat datanya sudah menumpuk banyak (bulanan) |
-| **Data TikTok/Instagram** (Apify) | **Rp0 di mode manual v1** | Kredit gratis Apify (~$5/bulan) kemungkinan besar cukup untuk 2x pengecekan manual per minggu-ish; baru perlu paket berbayar (~$39/bulan) kalau upgrade ke pengecekan otomatis harian |
-| **AI buat baca & rapikan nama produk** (Ollama lokal) | **Rp0** | Jalan di model lokal (Ollama + qwen2.5:7b) di komputer sendiri, bukan API berbayar — gak ada biaya per-request. Butuh Ollama ter-install lokal dan modelnya sudah di-pull |
-| **Nama domain** (opsional) | ~Rp150.000–250.000/tahun | Hanya kalau mau alamat sendiri (misal namatoko.com), bukan alamat gratis dari Vercel |
-| **Jasa development** | Rp0 | Dibangun sendiri, tidak ada biaya developer terpisah |
-
-**Ringkasnya:** dengan mode manual (v1, dipakai sekarang), realistisnya
-**Rp0** — semua masih masuk kredit/paket gratis. Kalau nanti upgrade ke
-pengecekan otomatis harian, biayanya naik ke sekitar **$40–52/bulan
-(~Rp640rb–830rb)**. Angka Apify ini masih perkiraan — baru akan terlihat
-pasti setelah dicoba jalan beberapa kali.
-
 ## Dokumen Teknis
 
 - Spesifikasi desain: [`docs/superpowers/specs/2026-08-11-herbal-hype-recommendation-design.md`](docs/superpowers/specs/2026-08-11-herbal-hype-recommendation-design.md)
