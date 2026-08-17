@@ -1,0 +1,1 @@
+ALTER TABLE "trend_snapshots" ADD COLUMN "hashtag_spread" integer DEFAULT 1 NOT NULL;

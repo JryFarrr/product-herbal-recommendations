@@ -6,6 +6,10 @@ export type RawPost = {
   views: number;
   likes: number;
   comments: number;
+  // Real permalink + handle, straight from the actor response — never
+  // fabricated. Null when the actor variant in use doesn't return them.
+  postUrl: string | null;
+  ownerUsername: string | null;
 };
 
 const TIKTOK_ACTOR = process.env.APIFY_TIKTOK_ACTOR_ID ?? "clockworks/tiktok-scraper";
@@ -22,6 +26,12 @@ type ApifyItem = {
   likesCount?: number;
   commentCount?: number;
   commentsCount?: number;
+  // Instagram (apify/instagram-hashtag-scraper)
+  url?: string;
+  ownerUsername?: string;
+  // TikTok (clockworks/tiktok-scraper)
+  webVideoUrl?: string;
+  authorMeta?: { name?: string };
 };
 
 async function runApifyActor(actorId: string, input: Record<string, unknown>): Promise<ApifyItem[]> {
@@ -55,6 +65,8 @@ export async function fetchPostsForHashtag(hashtag: string, platform: Platform):
       views: item.playCount ?? item.videoViewCount ?? 0,
       likes: item.diggCount ?? item.likesCount ?? 0,
       comments: item.commentCount ?? item.commentsCount ?? 0,
+      postUrl: item.url ?? item.webVideoUrl ?? null,
+      ownerUsername: item.ownerUsername ?? item.authorMeta?.name ?? null,
     }))
     .filter((post) => post.postId !== "");
 }

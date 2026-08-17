@@ -8,6 +8,7 @@ export type EngagementWindow = {
 export type SnapshotInput = {
   snapshotDate: Date;
   mentionsCount: number;
+  hashtagSpread: number;
   viewsCount: number;
   likesCount: number;
   commentsCount: number;
@@ -53,6 +54,70 @@ export function growthRateFromSnapshots(
   if (nowWindow.length === 0 || prevWindow.length === 0) return null;
 
   return computeGrowthRate(sumWindow(nowWindow), sumWindow(prevWindow));
+}
+
+function sumInWindow(
+  snapshots: SnapshotInput[],
+  referenceDate: Date,
+  field: keyof EngagementWindow,
+  windowDays: number
+): number | null {
+  if (snapshots.length === 0) return null;
+
+  const cutoff = new Date(referenceDate);
+  cutoff.setDate(cutoff.getDate() - windowDays);
+
+  const nowWindow = snapshots.filter((s) => s.snapshotDate >= cutoff);
+  if (nowWindow.length === 0) return null;
+
+  return sumWindow(nowWindow)[field];
+}
+
+/**
+ * "Trend breadth": total distinct mentions in the recent window (same
+ * cutoff as growthRateFromSnapshots) — how many separate posts talk about
+ * the product, not how much engagement one viral post generated. A product
+ * with 50 different creators posting is a more robust trend than one post
+ * with equivalent view count. Collected via mentions_count all along but,
+ * until now, never fed into any score.
+ */
+export function mentionBreadthFromSnapshots(snapshots: SnapshotInput[], referenceDate: Date, windowDays = 3): number | null {
+  return sumInWindow(snapshots, referenceDate, "mentions", windowDays);
+}
+
+export function viewsFromSnapshots(snapshots: SnapshotInput[], referenceDate: Date, windowDays = 3): number | null {
+  return sumInWindow(snapshots, referenceDate, "views", windowDays);
+}
+
+export function likesFromSnapshots(snapshots: SnapshotInput[], referenceDate: Date, windowDays = 3): number | null {
+  return sumInWindow(snapshots, referenceDate, "likes", windowDays);
+}
+
+/**
+ * "Hashtag spread": the widest hashtag coverage observed in the recent
+ * window — the MAX across rows, not a sum. One product mentioned only
+ * under #jamu vs. another mentioned under #jamu, #herbal, and
+ * #obatherbal have very different market reach even with identical
+ * engagement — but summing across (product, platform) rows would let
+ * the same real spread get double-counted just for having two platform
+ * rows on one date, so this takes the broadest single observation
+ * instead. Bounded by the fixed category-hashtag list (see
+ * src/lib/hashtags.ts), so realistically 1-5.
+ */
+export function hashtagSpreadFromSnapshots(
+  snapshots: SnapshotInput[],
+  referenceDate: Date,
+  windowDays = 3
+): number | null {
+  if (snapshots.length === 0) return null;
+
+  const cutoff = new Date(referenceDate);
+  cutoff.setDate(cutoff.getDate() - windowDays);
+
+  const nowWindow = snapshots.filter((s) => s.snapshotDate >= cutoff);
+  if (nowWindow.length === 0) return null;
+
+  return Math.max(...nowWindow.map((s) => s.hashtagSpread));
 }
 
 export function computeTrendScores(

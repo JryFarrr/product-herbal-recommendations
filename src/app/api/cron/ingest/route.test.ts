@@ -47,8 +47,8 @@ describe("GET /api/cron/ingest", () => {
     const { db } = await import("@/db/client");
 
     vi.mocked(dedupePosts).mockReturnValue([
-      { postId: "1", caption: "kunyit asam enak banget", views: 100, likes: 10, comments: 1 },
-      { postId: "2", caption: "kunyit asem juara nih", views: 50, likes: 5, comments: 0 },
+      { postId: "1", caption: "kunyit asam enak banget", views: 100, likes: 10, comments: 1, postUrl: null, ownerUsername: null },
+      { postId: "2", caption: "kunyit asem juara nih", views: 50, likes: 5, comments: 0, postUrl: null, ownerUsername: null },
     ]);
     vi.mocked(extractProductMentions).mockResolvedValue([["kunyit asam"], ["kunyit asam"]]);
     vi.mocked(resolveProductId).mockResolvedValue(1);

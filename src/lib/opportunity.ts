@@ -1,37 +1,36 @@
-const W_TREND = 0.6;
-const W_COMPETITION = 0.4;
+import { saw } from "@/lib/saw";
 
-function competitorSignal(sellerCount: number): number {
-  return 1 / Math.max(sellerCount, 1);
-}
+// Equal weights across all 5 criteria — 0.2 each.
+const WEIGHT = 0.2;
 
-function normalizer(values: number[]): (v: number) => number {
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const range = max - min;
-  return (v: number) => (range === 0 ? 0.5 : (v - min) / range);
-}
+export type DemandData = {
+  productId: number;
+  views: number;
+  likes: number;
+  hashtagSpread: number;
+  mentionBreadth: number;
+};
 
 export function computeOpportunityScores(
-  trendScores: { productId: number; hypeScore: number }[],
+  demandData: DemandData[],
   competitorData: { productId: number; sellerCount: number }[]
 ): { productId: number; opportunityScore: number }[] {
   const competitorMap = new Map(competitorData.map((c) => [c.productId, c.sellerCount]));
-  const eligible = trendScores.filter((t) => competitorMap.has(t.productId));
+  const eligible = demandData.filter((d) => competitorMap.has(d.productId));
   if (eligible.length === 0) return [];
 
-  const trendNormalize = normalizer(eligible.map((t) => t.hypeScore));
-  const signals = eligible.map((t) => competitorSignal(competitorMap.get(t.productId)!));
-  const competitionNormalize = normalizer(signals);
+  const alternatives = eligible.map((d) => ({
+    productId: d.productId,
+    values: [d.views, d.likes, d.hashtagSpread, d.mentionBreadth, competitorMap.get(d.productId)!],
+  }));
 
-  return eligible.map((t) => {
-    const signal = competitorSignal(competitorMap.get(t.productId)!);
-    return {
-      productId: t.productId,
-      opportunityScore:
-        W_TREND * trendNormalize(t.hypeScore) + W_COMPETITION * competitionNormalize(signal),
-    };
-  });
+  const ranked = saw(
+    alternatives,
+    [WEIGHT, WEIGHT, WEIGHT, WEIGHT, WEIGHT],
+    ["benefit", "benefit", "benefit", "benefit", "cost"]
+  );
+
+  return ranked.map((r) => ({ productId: r.productId, opportunityScore: r.score }));
 }
 
 export function rankOpportunities(

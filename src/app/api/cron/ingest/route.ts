@@ -19,6 +19,9 @@ type Aggregate = {
   likes: number;
   comments: number;
   sampleCaption: string | null;
+  samplePostUrl: string | null;
+  sampleOwnerUsername: string | null;
+  hashtags: Set<string>;
 };
 
 export async function GET(request: Request) {
@@ -35,11 +38,20 @@ export async function GET(request: Request) {
 
   for (const platform of PLATFORMS) {
     const allPosts: RawPost[] = [];
+    // Which category hashtag(s) each post was found under — lost after
+    // dedup merges posts across hashtag searches, so tracked separately
+    // here by postId rather than threading it through RawPost itself.
+    const postHashtags = new Map<string, Set<string>>();
     const results = await Promise.allSettled(
       CATEGORY_HASHTAGS.map((hashtag) => fetchPostsForHashtag(hashtag, platform))
     );
     for (const [i, result] of results.entries()) {
       if (result.status === "fulfilled") {
+        for (const post of result.value) {
+          const set = postHashtags.get(post.postId) ?? new Set<string>();
+          set.add(CATEGORY_HASHTAGS[i]);
+          postHashtags.set(post.postId, set);
+        }
         allPosts.push(...result.value);
       } else {
         console.error(`ingest failed for hashtag=${CATEGORY_HASHTAGS[i]} platform=${platform}`, result.reason);
@@ -62,7 +74,17 @@ export async function GET(request: Request) {
     uniquePosts.forEach((post, i) => {
       for (const productName of mentionsByProduct[i]) {
         const existing =
-          aggregates.get(productName) ?? { mentions: 0, views: 0, likes: 0, comments: 0, sampleCaption: null };
+          aggregates.get(productName) ??
+          {
+            mentions: 0,
+            views: 0,
+            likes: 0,
+            comments: 0,
+            sampleCaption: null,
+            samplePostUrl: null,
+            sampleOwnerUsername: null,
+            hashtags: new Set<string>(),
+          };
         existing.mentions += 1;
         existing.views += post.views;
         existing.likes += post.likes;
@@ -71,6 +93,9 @@ export async function GET(request: Request) {
         // not null — an empty string would otherwise permanently lock out a
         // real caption from a later post in the same run.
         existing.sampleCaption ||= post.caption;
+        existing.samplePostUrl ||= post.postUrl;
+        existing.sampleOwnerUsername ||= post.ownerUsername;
+        for (const h of postHashtags.get(post.postId) ?? []) existing.hashtags.add(h);
         aggregates.set(productName, existing);
       }
     });
@@ -83,10 +108,13 @@ export async function GET(request: Request) {
         platform,
         snapshotDate: new Date(),
         mentionsCount: agg.mentions,
+        hashtagSpread: agg.hashtags.size,
         viewsCount: agg.views,
         likesCount: agg.likes,
         commentsCount: agg.comments,
         sampleCaption: agg.sampleCaption,
+        samplePostUrl: agg.samplePostUrl,
+        sampleOwnerUsername: agg.sampleOwnerUsername,
       });
     }
   }

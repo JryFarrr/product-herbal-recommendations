@@ -1,5 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { computeGrowthRate, growthRateFromSnapshots, computeTrendScores, rankProducts } from "./scoring";
+import {
+  computeGrowthRate,
+  growthRateFromSnapshots,
+  mentionBreadthFromSnapshots,
+  hashtagSpreadFromSnapshots,
+  viewsFromSnapshots,
+  likesFromSnapshots,
+  computeTrendScores,
+  rankProducts,
+} from "./scoring";
 
 describe("computeGrowthRate", () => {
   it("scores rising engagement positively", () => {
@@ -27,19 +36,86 @@ describe("growthRateFromSnapshots", () => {
 
   it("returns null with fewer than 2 snapshots", () => {
     const snapshots = [
-      { snapshotDate: day(10), mentionsCount: 1, viewsCount: 10, likesCount: 1, commentsCount: 0 },
+      { snapshotDate: day(10), mentionsCount: 1, hashtagSpread: 1, viewsCount: 10, likesCount: 1, commentsCount: 0 },
     ];
     expect(growthRateFromSnapshots(snapshots, day(11))).toBeNull();
   });
 
   it("computes a growth rate using a 3-day window split", () => {
     const snapshots = [
-      { snapshotDate: day(1), mentionsCount: 1, viewsCount: 50, likesCount: 5, commentsCount: 1 },
-      { snapshotDate: day(9), mentionsCount: 5, viewsCount: 500, likesCount: 50, commentsCount: 10 },
+      { snapshotDate: day(1), mentionsCount: 1, hashtagSpread: 1, viewsCount: 50, likesCount: 5, commentsCount: 1 },
+      { snapshotDate: day(9), mentionsCount: 5, hashtagSpread: 1, viewsCount: 500, likesCount: 50, commentsCount: 10 },
     ];
     const rate = growthRateFromSnapshots(snapshots, day(11), 3);
     expect(rate).not.toBeNull();
     expect(rate).toBeGreaterThan(0);
+  });
+});
+
+describe("mentionBreadthFromSnapshots", () => {
+  const day = (n: number) => new Date(`2026-08-${String(n).padStart(2, "0")}T00:00:00Z`);
+
+  it("returns null with no snapshots at all", () => {
+    expect(mentionBreadthFromSnapshots([], day(11))).toBeNull();
+  });
+
+  it("returns null when every snapshot falls before the window cutoff", () => {
+    const snapshots = [
+      { snapshotDate: day(1), mentionsCount: 8, hashtagSpread: 1, viewsCount: 500, likesCount: 50, commentsCount: 5 },
+    ];
+    expect(mentionBreadthFromSnapshots(snapshots, day(11), 3)).toBeNull();
+  });
+
+  it("sums mentionsCount across snapshots inside the recent window only, ignoring older ones", () => {
+    const snapshots = [
+      { snapshotDate: day(1), mentionsCount: 100, hashtagSpread: 1, viewsCount: 50, likesCount: 5, commentsCount: 1 }, // outside window
+      { snapshotDate: day(9), mentionsCount: 3, hashtagSpread: 1, viewsCount: 200, likesCount: 20, commentsCount: 2 }, // inside window
+      { snapshotDate: day(10), mentionsCount: 4, hashtagSpread: 1, viewsCount: 250, likesCount: 25, commentsCount: 3 }, // inside window
+    ];
+    expect(mentionBreadthFromSnapshots(snapshots, day(11), 3)).toBe(7);
+  });
+});
+
+describe("hashtagSpreadFromSnapshots", () => {
+  const day = (n: number) => new Date(`2026-08-${String(n).padStart(2, "0")}T00:00:00Z`);
+
+  it("returns null with no snapshots at all", () => {
+    expect(hashtagSpreadFromSnapshots([], day(11))).toBeNull();
+  });
+
+  it("returns null when every snapshot falls before the window cutoff", () => {
+    const snapshots = [
+      { snapshotDate: day(1), mentionsCount: 8, hashtagSpread: 4, viewsCount: 500, likesCount: 50, commentsCount: 5 },
+    ];
+    expect(hashtagSpreadFromSnapshots(snapshots, day(11), 3)).toBeNull();
+  });
+
+  it("takes the MAX hashtagSpread across the recent window, not a sum", () => {
+    // Two platform rows on the same recent date: 2 hashtags on one, 3 on
+    // the other. A real product seen under 3 distinct category hashtags
+    // should read as spread=3, not spread=5 from naively summing rows.
+    const snapshots = [
+      { snapshotDate: day(1), mentionsCount: 10, hashtagSpread: 5, viewsCount: 50, likesCount: 5, commentsCount: 1 }, // outside window, ignored
+      { snapshotDate: day(10), mentionsCount: 3, hashtagSpread: 2, viewsCount: 200, likesCount: 20, commentsCount: 2 },
+      { snapshotDate: day(10), mentionsCount: 4, hashtagSpread: 3, viewsCount: 250, likesCount: 25, commentsCount: 3 },
+    ];
+    expect(hashtagSpreadFromSnapshots(snapshots, day(11), 3)).toBe(3);
+  });
+});
+
+describe("viewsFromSnapshots / likesFromSnapshots", () => {
+  const day = (n: number) => new Date(`2026-08-${String(n).padStart(2, "0")}T00:00:00Z`);
+  const snapshots = [
+    { snapshotDate: day(1), mentionsCount: 1, hashtagSpread: 1, viewsCount: 900, likesCount: 90, commentsCount: 9 }, // outside window
+    { snapshotDate: day(10), mentionsCount: 1, hashtagSpread: 1, viewsCount: 200, likesCount: 20, commentsCount: 2 },
+  ];
+
+  it("sums viewsCount within the recent window only", () => {
+    expect(viewsFromSnapshots(snapshots, day(11), 3)).toBe(200);
+  });
+
+  it("sums likesCount within the recent window only", () => {
+    expect(likesFromSnapshots(snapshots, day(11), 3)).toBe(20);
   });
 });
 

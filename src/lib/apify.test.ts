@@ -21,9 +21,33 @@ describe("fetchPostsForHashtag", () => {
     const result = await fetchPostsForHashtag("jamu", "tiktok");
 
     expect(result).toEqual([
-      { postId: "123", caption: "kunyit asem enak banget", views: 100, likes: 10, comments: 2 },
-      { postId: "abc", caption: "review madu hutan", views: 0, likes: 5, comments: 1 },
+      { postId: "123", caption: "kunyit asem enak banget", views: 100, likes: 10, comments: 2, postUrl: null, ownerUsername: null },
+      { postId: "abc", caption: "review madu hutan", views: 0, likes: 5, comments: 1, postUrl: null, ownerUsername: null },
     ]);
+  });
+
+  it("captures the real post URL and owner handle when the actor returns them", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => [
+          {
+            id: "123",
+            caption: "jual kunyit asam",
+            url: "https://www.instagram.com/p/abc123/",
+            ownerUsername: "jamusehat",
+          },
+        ],
+      })
+    );
+
+    const result = await fetchPostsForHashtag("jamu", "instagram");
+
+    expect(result[0]).toMatchObject({
+      postUrl: "https://www.instagram.com/p/abc123/",
+      ownerUsername: "jamusehat",
+    });
   });
 
   it("throws when the actor call fails", async () => {

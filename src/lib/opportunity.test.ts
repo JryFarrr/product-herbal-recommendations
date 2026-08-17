@@ -1,70 +1,60 @@
 import { describe, it, expect } from "vitest";
-import { computeOpportunityScores, rankOpportunities } from "./opportunity";
+import { computeOpportunityScores, rankOpportunities, type DemandData } from "./opportunity";
+
+const demand = (productId: number, views: number, likes: number, hashtagSpread: number, mentionBreadth: number): DemandData => ({
+  productId,
+  views,
+  likes,
+  hashtagSpread,
+  mentionBreadth,
+});
 
 describe("computeOpportunityScores", () => {
-  it("returns an empty array when no product has both trend and competitor data", () => {
-    const result = computeOpportunityScores(
-      [{ productId: 1, hypeScore: 1.0 }],
-      [{ productId: 2, sellerCount: 3 }]
-    );
+  it("returns an empty array when no product has competitor data", () => {
+    const result = computeOpportunityScores([demand(1, 100, 10, 2, 5)], [{ productId: 2, sellerCount: 3 }]);
     expect(result).toEqual([]);
   });
 
-  it("only scores products present in both inputs", () => {
+  it("only scores products present in both demand and competitor data", () => {
     const result = computeOpportunityScores(
-      [
-        { productId: 1, hypeScore: 1.0 },
-        { productId: 2, hypeScore: 2.0 },
-      ],
+      [demand(1, 100, 10, 2, 5), demand(2, 200, 20, 3, 8)],
       [{ productId: 1, sellerCount: 5 }]
     );
     expect(result).toHaveLength(1);
     expect(result[0].productId).toBe(1);
   });
 
-  it("scores a product with high trend and low competition above one with low trend and high competition", () => {
+  it("scores a product strong on all 5 criteria above one weak on all 5", () => {
     const result = computeOpportunityScores(
-      [
-        { productId: 1, hypeScore: 2.0 },
-        { productId: 2, hypeScore: -1.0 },
-      ],
+      [demand(1, 1000, 100, 5, 40), demand(2, 50, 5, 1, 2)],
       [
         { productId: 1, sellerCount: 2 },
         { productId: 2, sellerCount: 50 },
       ]
     );
-    const first = result.find((r) => r.productId === 1)!;
-    const second = result.find((r) => r.productId === 2)!;
-    expect(first.opportunityScore).toBeGreaterThan(second.opportunityScore);
+    const strong = result.find((r) => r.productId === 1)!;
+    const weak = result.find((r) => r.productId === 2)!;
+    expect(strong.opportunityScore).toBeGreaterThan(weak.opportunityScore);
   });
 
-  it("weighs trend more heavily than competition per W_TREND/W_COMPETITION (0.6/0.4)", () => {
-    // Product A: high trend, bad competition (many sellers)
-    // Product B: barely-positive trend, great competition (almost no sellers)
-    // With trend weighted more (0.6) than competition (0.4), A should win.
-    // If the weights were swapped (or competition were weighted more), B would win instead —
-    // this test would catch that regression, unlike the "dominates on both axes" test above.
+  it("weighs all 5 criteria equally — a single-criterion advantage isn't enough to overturn 4 disadvantages", () => {
+    // Product A wins big on views only; product B wins on the other 4
+    // criteria. With equal 0.2 weights, B should come out ahead overall.
     const result = computeOpportunityScores(
+      [demand(1, 1000, 1, 1, 1), demand(2, 1, 100, 5, 40)],
       [
-        { productId: 1, hypeScore: 3.0 },
-        { productId: 2, hypeScore: 0.1 },
-      ],
-      [
-        { productId: 1, sellerCount: 100 },
+        { productId: 1, sellerCount: 50 },
         { productId: 2, sellerCount: 1 },
       ]
     );
     const a = result.find((r) => r.productId === 1)!;
     const b = result.find((r) => r.productId === 2)!;
-    expect(a.opportunityScore).toBeGreaterThan(b.opportunityScore);
+    expect(b.opportunityScore).toBeGreaterThan(a.opportunityScore);
   });
 
   it("does not divide by zero when every eligible product has identical scores", () => {
     const result = computeOpportunityScores(
-      [
-        { productId: 1, hypeScore: 1.0 },
-        { productId: 2, hypeScore: 1.0 },
-      ],
+      [demand(1, 10, 10, 2, 2), demand(2, 10, 10, 2, 2)],
       [
         { productId: 1, sellerCount: 10 },
         { productId: 2, sellerCount: 10 },
