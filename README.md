@@ -1,55 +1,59 @@
-# Sistem Rekomendasi Produk Herbal yang Lagi Hype
+# Trending Herbal Product Recommendation System
 
-Alat bantu untuk seller/reseller produk herbal (jamu, kunyit asam, madu,
-dll) agar tahu produk apa yang sedang ramai dibicarakan orang di TikTok
-dan Instagram — supaya bisa ambil keputusan stok/jual lebih cepat dari
-kompetitor.
+A tool for herbal product sellers/resellers (jamu, turmeric-tamarind, honey,
+etc.) to know which products people are currently buzzing about on TikTok
+and Instagram — so they can make stock/sell decisions faster than their
+competitors.
 
-## Cara Kerjanya
+## How It Works
 
-1. Sistem memantau postingan di bawah hashtag kategori herbal umum
-   (#jamu, #herbal, #obatherbal, dst) di TikTok dan Instagram — **tidak
-   perlu dikasih tau dulu produk apa yang mau dipantau**. Sistem sendiri
-   yang membaca captionnya dan menemukan nama produk spesifik yang lagi
-   dibicarakan (pakai AI buat baca & rapikan nama produknya).
-2. Data itu dibandingkan dengan pengecekan sebelumnya — jadi yang
-   terlihat bukan cuma "produk yang rame," tapi produk yang **benar-benar
-   sedang naik daun**. Ini butuh minimal 2x pengecekan yang berjarak
-   beberapa hari (lihat "Mode Pengecekan" di bawah).
-3. Hasilnya muncul di satu halaman web berupa daftar ranking: produk
-   paling "hype" ada di paling atas, lengkap dengan grafik kecil tren
-   naik/turunnya.
-4. Seller tinggal buka halaman itu untuk memutuskan produk apa yang
-   sebaiknya distok sekarang.
+1. The system monitors posts under general herbal-category hashtags
+   (#jamu, #herbal, #obatherbal, etc.) on TikTok and Instagram — **no
+   need to tell it in advance which products to track**. The system
+   reads the captions itself and finds the specific product names being
+   talked about (using AI (Qwen 2.5-7B) to read and normalize product
+   names).
+2. That data is compared against the previous check — so what shows up
+   isn't just "products people are talking about," but products that are
+   **genuinely trending upward**. This requires at least 2 checks spaced
+   a few days apart (see "Check Modes" below).
+3. The result appears on a single web page as a ranked list: the most
+   "hyped" products are at the top.
+4. Sellers just open that page to decide which products are worth
+   stocking right now.
 
-## Mode Pengecekan
+## Check Modes
 
-Saat ini sistemnya hanya bisa dipicu manual: ekstraksi nama produk jalan
-lewat Ollama lokal, jadi endpoint ingest cuma bisa dipanggil dari sesi
-`npm run dev` di komputer yang ada Ollama-nya — belum bisa dipicu dari
-server terjadwal seperti Vercel Cron.
+Right now the system can only be triggered manually: product-name
+extraction runs through local Ollama, so the ingest endpoint can only be
+called from an `npm run dev` session on a machine that has Ollama running
+— it can't yet be triggered from a scheduled server like Vercel Cron.
 
-| Mode | Cara jalan | Biaya | Dapat sinyal "lagi naik"? |
+| Mode | How it runs | Cost | Detects "trending up"? |
 |---|---|---|---|
-| **Sekali cek aja** | Dijalankan manual 1x, gak diulang | Paling murah (~gratis, masuk kredit Apify) | ❌ Tidak — jadi cuma daftar statis "produk apa yang lagi dibahas", bukan tren |
-| **Manual, 2x jarak beberapa hari (dipakai sekarang)** | Dijalankan manual, lalu diulang manual 3–7 hari kemudian | ~Rp0, kemungkinan besar masih masuk kredit gratis Apify | ✅ Ya — tapi cuma sekali laporan, harus diulang manual tiap mau lihat update |
-| **Otomatis harian (upgrade nanti)** | Vercel Cron, jalan sendiri tiap hari — **belum bisa saat ini**, lihat catatan di atas | ~$40–52/bulan (lihat tabel biaya) | ✅ Ya, dan dashboard-nya terus update sendiri tiap hari |
+| **One-off check** | Run manually once, not repeated | Cheapest (~free, within Apify's free credit) | ❌ No — just a static list of "what's being talked about right now," not a trend |
+| **Manual, 2x a few days apart (current)** | Run manually, then repeated manually 3–7 days later | ~Rp0, likely still within Apify's free credit | ✅ Yes — but only a single report; has to be re-run manually for every update |
+| **Automatic daily (future upgrade)** | Vercel Cron, runs on its own every day — **not possible yet**, see note above | ~$40–52/month (see cost table) | ✅ Yes, and the dashboard keeps updating itself every day |
 
-Revisi ini dibangun pakai mode manual 2x. Upgrade ke otomatis harian
-**bukan** lagi soal "tinggal aktifkan satu konfigurasi tambahan" — karena
-ekstraksi sekarang bergantung ke Ollama yang jalan lokal, upgrade itu
-butuh mindahin dulu proses ekstraksinya keluar dari Ollama lokal (misalnya
-ke API cloud) sebelum ingest bisa dijadwalkan otomatis di server.
+This revision was built using the manual 2x mode. Upgrading to automatic
+daily **isn't** just "flip on one extra config" anymore — since extraction
+now depends on Ollama running locally, that upgrade requires moving
+extraction off local Ollama first (e.g. to a cloud API) before ingest can
+be scheduled automatically on a server.
 
-## Batasan Versi Awal (v1)
+## v1 Limitations
 
-- Fokus ke produk herbal/jamu saja, belum kategori kesehatan lain.
-- Halamannya bisa dibuka siapa saja yang punya link (belum ada
-  akun/login pribadi).
-- Produk baru masuk otomatis begitu terdeteksi, tanpa perlu di-approve
-  manual dulu.
+- Focused on herbal/jamu products only, no other health categories yet.
+- The page can be opened by anyone with the link (no personal
+  account/login yet).
+- New products are added automatically as soon as they're detected, with
+  no manual approval step.
 
-## Dokumen Teknis
+## Website Preview
+![alt text](image.png)
+![alt text](image-1.png)
+![alt text](image-2.png)
+## Technical Documents
 
-- Spesifikasi desain: [`docs/superpowers/specs/2026-08-11-herbal-hype-recommendation-design.md`](docs/superpowers/specs/2026-08-11-herbal-hype-recommendation-design.md)
-- Rencana implementasi: [`docs/superpowers/plans/2026-08-11-herbal-hype-recommendation.md`](docs/superpowers/plans/2026-08-11-herbal-hype-recommendation.md)
+- Design spec: [`docs/superpowers/specs/2026-08-11-herbal-hype-recommendation-design.md`](docs/superpowers/specs/2026-08-11-herbal-hype-recommendation-design.md)
+- Implementation plan: [`docs/superpowers/plans/2026-08-11-herbal-hype-recommendation.md`](docs/superpowers/plans/2026-08-11-herbal-hype-recommendation.md)

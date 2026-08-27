@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(lsof -i :3000 -sTCP:LISTEN)",
+      "Bash(rm -f \"/Users/user/AI and Data Project/projek-herbal-recommendation-systems/test-query.ts\")",
+      "Bash(ps -p 15703 -o pid,lstart,command)"
+    ]
+  }
+}
